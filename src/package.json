@@ -8,7 +8,9 @@
     "build": "cd client && npx vite build && cd .. && tsc -p tsconfig.app.json",
     "build:client": "cd client && npx vite build",
     "build:server": "tsc -p tsconfig.app.json",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "test": "tsx --test client/src/world/world.test.ts",
+    "typecheck": "tsc --noEmit -p client/tsconfig.json"
   },
   "dependencies": {
     "express": "^4.21.0"

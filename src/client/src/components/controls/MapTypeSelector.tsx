@@ -1,5 +1,5 @@
 import { useMapStore } from "../../hooks/useMapStore";
-import type { GenerationParams } from "../../engine/types";
+import { LAND_SHARES, type GenerationParams } from "../../engine/types";
 
 const MAP_TYPES: { value: GenerationParams["mapType"]; label: string }[] = [
   { value: "continent", label: "Continent" },
@@ -20,7 +20,7 @@ export default function MapTypeSelector() {
         {MAP_TYPES.map((t) => (
           <button
             key={t.value}
-            onClick={() => setParams({ mapType: t.value })}
+            onClick={() => setParams({ mapType: t.value, landShare: LAND_SHARES[t.value] })}
             style={{
               flex: 1,
               padding: "6px 8px",

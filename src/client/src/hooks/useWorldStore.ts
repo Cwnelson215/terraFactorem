@@ -1,0 +1,214 @@
+import { create } from "zustand";
+import { DEFAULT_PARAMS } from "../engine/types";
+import { createWorld } from "../world/createWorld";
+import { parseWorldFile } from "../world/parseWorld";
+import * as storage from "../world/storage";
+import { replayEvents } from "../world/replay";
+import { amendSetup, replaceSetup } from "../world/setup";
+import type { Effect, World, WorldEvent, WorldState } from "../world/types";
+import { sameParams, useMapStore } from "./useMapStore";
+
+/**
+ * The open world. Live terrain settings stay in useMapStore; `world.terrain`
+ * is what was last saved or opened, which is how terrain edits are noticed.
+ */
+interface WorldStore {
+  world: World;
+  /** `world` as last saved, opened, or started. */
+  baseline: World;
+  /** Whether this world exists in browser storage. */
+  stored: boolean;
+  savedWorlds: storage.WorldSummary[];
+  /** Event lists to go back or forward to. */
+  past: WorldEvent[][];
+  future: WorldEvent[][];
+  busy: boolean;
+  error: string | null;
+  rename: (name: string) => void;
+  /**
+   * Edit the starting world. Consecutive edits with the same `group`, such as
+   * one brush stroke, undo together.
+   */
+  editSetup: (changes: Effect[], group?: string) => void;
+  replaceSetup: (effects: Effect[]) => void;
+  undo: () => void;
+  redo: () => void;
+  refreshList: () => Promise<void>;
+  startNew: () => void;
+  save: () => Promise<void>;
+  open: (id: string) => Promise<void>;
+  remove: (id: string) => Promise<void>;
+  importFile: (file: File) => Promise<void>;
+}
+
+const MAX_UNDO = 100;
+
+const firstWorld = createWorld(DEFAULT_PARAMS);
+
+export const useWorldStore = create<WorldStore>((set, get) => {
+  /** Run one storage action at a time, showing any failure in the panel. */
+  async function attempt(action: () => Promise<void>) {
+    if (get().busy) return;
+    set({ busy: true, error: null });
+    try {
+      await action();
+    } catch (error) {
+      set({ error: error instanceof Error ? error.message : String(error) });
+    } finally {
+      set({ busy: false });
+    }
+  }
+
+  async function loadList() {
+    set({ savedWorlds: await storage.listWorlds() });
+  }
+
+  function show(world: World, stored: boolean) {
+    lastGroup = undefined;
+    set({ world, baseline: world, stored, past: [], future: [] });
+    useMapStore.getState().setParams(world.terrain);
+  }
+
+  let lastGroup: string | undefined;
+
+  function changeEvents(events: WorldEvent[], group?: string) {
+    const { world, past } = get();
+    const continues = group !== undefined && group === lastGroup;
+    lastGroup = group;
+    set({
+      world: { ...world, events },
+      past: continues ? past : [...past, world.events].slice(-MAX_UNDO),
+      future: [],
+    });
+  }
+
+  return {
+    world: firstWorld,
+    baseline: firstWorld,
+    stored: false,
+    savedWorlds: [],
+    past: [],
+    future: [],
+    busy: false,
+    error: null,
+
+    rename: (name) => set((state) => ({ world: { ...state.world, name } })),
+
+    editSetup: (changes, group) =>
+      changeEvents(amendSetup(get().world.events, changes), group),
+
+    replaceSetup: (effects) => changeEvents(replaceSetup(get().world.events, effects)),
+
+    undo: () => {
+      const { world, past, future } = get();
+      const events = past.at(-1);
+      if (!events) return;
+      lastGroup = undefined;
+      set({
+        world: { ...world, events },
+        past: past.slice(0, -1),
+        future: [world.events, ...future],
+      });
+    },
+
+    redo: () => {
+      const { world, past, future } = get();
+      const [events, ...rest] = future;
+      if (!events) return;
+      lastGroup = undefined;
+      set({
+        world: { ...world, events },
+        past: [...past, world.events],
+        future: rest,
+      });
+    },
+
+    refreshList: () => attempt(loadList),
+
+    startNew: () => {
+      set({ error: null });
+      show(createWorld(useMapStore.getState().params), false);
+    },
+
+    save: () =>
+      attempt(async () => {
+        const world: World = {
+          ...currentWorld(),
+          name: get().world.name.trim() || "Untitled world",
+          updatedAt: new Date().toISOString(),
+        };
+        await storage.saveWorld(world);
+        // Keep any map edits made while the save was running.
+        set((state) => ({
+          world: {
+            ...state.world,
+            name: world.name,
+            terrain: world.terrain,
+            updatedAt: world.updatedAt,
+          },
+          baseline: world,
+          stored: true,
+        }));
+        await loadList();
+      }),
+
+    open: (id) =>
+      attempt(async () => {
+        const world = await storage.loadWorld(id);
+        if (!world) {
+          await loadList();
+          throw new Error("That world is no longer saved in this browser");
+        }
+        show(world, true);
+      }),
+
+    remove: (id) =>
+      attempt(async () => {
+        await storage.deleteWorld(id);
+        // Keep a deleted world on screen, so it can still be saved again.
+        if (get().world.id === id) set({ stored: false });
+        await loadList();
+      }),
+
+    importFile: (file) =>
+      attempt(async () => {
+        // A new id, so importing an old backup can't replace a saved world.
+        const world = { ...parseWorldFile(await file.text()), id: crypto.randomUUID() };
+        await storage.saveWorld(world);
+        show(world, true);
+        await loadList();
+      }),
+  };
+});
+
+/** The open world including unsaved changes. */
+export function currentWorld(): World {
+  return { ...useWorldStore.getState().world, terrain: useMapStore.getState().params };
+}
+
+export function useHasUnsavedChanges(): boolean {
+  // By field, so undoing back to the saved events counts as unchanged
+  const edited = useWorldStore(({ world, baseline }) =>
+    (Object.keys(world) as (keyof World)[]).some((key) => world[key] !== baseline[key])
+  );
+  const terrain = useWorldStore((s) => s.world.terrain);
+  const params = useMapStore((s) => s.params);
+  return edited || !sameParams(terrain, params);
+}
+
+let replayed: { events: WorldEvent[]; date: number; state: WorldState } | null = null;
+
+/** The open world as it stands today, replayed only when its events change. */
+export function useWorldState(): WorldState {
+  return useWorldStore(({ world: { events, currentDate: date } }) => {
+    if (replayed?.events !== events || replayed.date !== date) {
+      replayed = { events, date, state: replayEvents(events, date) };
+    }
+    return replayed.state;
+  });
+}
+
+/** Terrain can't change under a world with events, which refer to its regions. */
+export function useTerrainLocked(): boolean {
+  return useWorldStore((s) => s.world.events.length > 0);
+}

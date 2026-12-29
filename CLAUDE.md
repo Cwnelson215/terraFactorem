@@ -4,49 +4,180 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What This Repo Is
 
-A containerized web application deployed on the portfolio platform. Infrastructure is defined with Pulumi (TypeScript) and references shared AWS resources (VPC, ALB, ECS cluster, RDS) from the platform stack via `pulumi.StackReference`.
+Terrafactorem is a generative map maker: a React/Vite client served by a small Express server.
+It is being turned into a **living campaign world** for tabletop game masters: a fantasy world
+whose history can be simulated, explored, and edited, and which keeps changing between sessions.
+
+**Status (2026-12-29):** the map generator works, and worlds can be saved in the browser and
+exported/imported as JSON. Cultures and states can be generated and edited (borders, names,
+colors, capitals, add/delete, undo). There is no timeline, and nothing in the UI creates later
+events, moves, or rumors yet. There is no server storage, and it isn't deployed anywhere.
+
+It's a passion and portfolio project first, with possible income second. `README.md` has the
+feature list, roadmap, and pricing ideas. Update this file as decisions are made.
 
 ## Commands
 
-```bash
-# Application
-npm install           # Install dependencies
-npm run dev           # Run locally (http://localhost:3000)
-npm run build         # Build for production
-npm start             # Start production server
+Run from the repo root:
 
-# Infrastructure (Pulumi)
-npm run preview       # Preview infra changes
-npm run up            # Deploy infra
-npm run destroy       # Tear down infra
+```bash
+npm install       # installs root packages, then src/ through postinstall
+npm run dev       # Express on :3000 and Vite on :5173; use :5173
+npm run build     # builds the client and server into src/dist
+npm start         # serves the build on :3000
 ```
 
-## Architecture
+Check changes (there is no linter yet):
 
-**App contract:** The container must (1) listen on the configured port (default 3000) and (2) expose `GET /health` returning HTTP 200.
+```bash
+npm run typecheck  # client only
+npm test           # engine and world modules, using Node's test runner through tsx
+```
 
-**Infrastructure (`index.ts`):** Defines app-specific AWS resources:
-- ECR repository (`portfolio/terrafactorem`) with lifecycle policy (keep last 10 images)
-- Security group allowing traffic from the shared ALB
-- ALB target group + host-based listener rule (`terrafactorem.cwnel.com`)
-- ECS Fargate task definition + service (Fargate Spot by default)
-- Scheduled scaling (scale to zero at night)
+## Architecture Today
 
-All shared resources (VPC, ALB, ECS cluster, Route53, ACM, CloudWatch log group, RDS) come from the platform stack and are imported via `pulumi.StackReference`.
+- `src/index.ts`: Express server. `GET /health` returns 200; everything else serves the client.
+- `src/client/src/engine/`: map generation in plain TypeScript, with no React
+  - `generateMap.ts`: the entry point, running the steps below in order; `mapWorker.ts` runs it in
+    a web worker because it takes 2-3 seconds
+  - `tectonics.ts`: plates, continental crust, uplift where plates meet, and sea level
+  - `erosion.ts`, `drainage.ts`: rivers cut the rising land (stream power law); water routing
+  - `climate.ts`: temperature and seasonal rain from latitude, height, wind, and mountains
+  - `biomes.ts`: biomes from climate, following Köppen; `rivers.ts`: river flow and lakes
+  - `noise.ts`, `grid.ts`, `heap.ts`, `scale.ts`: helpers; the map spans 50° of latitude (5,500 km)
+  - `regions.ts`: splits land into small numbered regions, the unit of territory, with land and
+    sea links between them
+  - `peoples.ts`, `names.ts`: place cultures and states on regions; names, colors
+  - `types.ts`: `GenerationParams`, `MapData`, `RegionMap`, and the defaults (512x512)
+- `src/client/src/world/`: the saved world, in plain TypeScript with no React
+  - `types.ts`: `World`, `WorldEvent`, `Effect`, `Move`, `Rumor`, and the derived `WorldState`
+  - `replay.ts`: `replayEvents()` works out cultures, factions, and territory at a date,
+    and reports conflicts
+  - `setup.ts`: the starting world, held in one `source: "setup"` event that edits rewrite
+  - `parseWorld.ts`: validates imported and stored worlds; update it with every type change
+  - `storage.ts`: IndexedDB
+- `src/client/src/hooks/useWorldStore.ts`: the open world, unsaved changes, save/open/import, edits, undo
+- `src/client/src/hooks/useEditorStore.ts`: map layer, tool, and selection; never saved
+- `src/client/src/hooks/useMapStore.ts`: Zustand store for settings, map data, and view mode
+- `src/client/src/hooks/useMapGeneration.ts`: regenerates 300 ms after a setting changes
+- `src/client/src/components/map2d/Canvas2DView.tsx`: canvas view with pan, zoom, and painting;
+  `renderMap.ts` draws the pixels
+- `src/client/src/components/peoples/PeoplesPanel.tsx`: generates and edits cultures and states
+- `src/client/src/components/controls/`, `layout/`: sidebar controls and page layout
+- `src/client/alea.ts`: the seeded random number generator
 
-## Key Files
+The map is a pixel grid: `MapData` holds elevation in meters and biome per cell, plus
+rivers and regions. There are no settlements (only capitals), and terrain can't be painted. The 3D view is a placeholder;
+`three` and the react-three packages are installed but unused.
 
-- `src/` — Application source code
-- `index.ts` — Pulumi infrastructure definition
-- `Pulumi.yaml` — Project metadata
-- `Pulumi.dev.yaml` — Environment config (appName, subdomain, platformStack, cpu, memory, etc.)
-- `Dockerfile` — Container build definition
-- `.github/workflows/deploy.yml` — CI/CD pipeline
+Keep `engine/` free of React, and use seeded randomness (`alea`) there, never `Math.random()`.
 
-## Conventions
+## Direction
 
-- **Naming:** Resources prefixed with `appName`. All tagged with Project, App, ManagedBy.
-- **Config:** Environment-specific values in `Pulumi.{stack}.yaml`. Secrets via `pulumi config set --secret`.
-- **Logs:** CloudWatch at `/ecs/portfolio-dev/terrafactorem`, 14-day retention.
-- **Platform stack reference:** `cwnelson/portfolio-platform/dev`
-- **Health check:** `GET /health` must return HTTP 200 — this is used by both the ALB target group and the ECS container health check.
+### Decided
+
+- **Build the living campaign world by modifying this app**, not in a separate project
+- **The living history is the product, not map making.** Azgaar's free, MIT-licensed generator
+  is far ahead, so don't try to match its map features.
+- **The faction tracker is part of this.** It drives the "advance the world" feature.
+- **Consider a free tier** alongside any paid pricing
+- **An ordered event log is the source of truth.** Factions are never stored; they're derived by
+  replaying events. Each event records its causes, which is what answers "why is this here?"
+- **Worlds are saved in the browser** (IndexedDB) with JSON export/import. No accounts or
+  server for now.
+
+- **Use this app's own terrain as the base**, adding only what history needs. Importing Azgaar
+  maps could come later as an option.
+- **Make terrain as realistic as possible**, by simulating causes instead of shaping noise. Not
+  modeled: ocean currents, sediment beyond filling hollows, plates changing over time, salt lakes.
+- **Cultures and states are generated, and everything about them is editable.** A state is a
+  faction with `kind: "state"`; other factions are `"group"`.
+
+### Proposed, Not Decided
+
+Confirm with the user before treating these as settled.
+
+- **Build the faction tracker next.** It shows whether game masters want between-session updates before the simulation gets built.
+- **Run the simulation in the browser**, so free users cost little to serve
+- **Use ordinary procedural generation, with no AI-generated art.** Inkarnate banned AI art
+  from its marketplace after community complaints. Using AI for text, such as rumors, is open.
+- **Repeatable results:** the same seed and edits always produce the same world
+- **Game master edits are pinned:** re-running history works around them and never silently
+  overwrites them; conflicts are shown
+
+### Core Concepts
+
+| Term | Meaning |
+|---|---|
+| World | One campaign setting: a map, factions, and a timeline |
+| Faction | A group with goals, resources, territory, allies, and rivals |
+| Move | Something a faction wants to do next; suggested, then accepted, edited, or rejected |
+| Event | Something that happened, with a date, causes, and effects |
+| Timeline | The ordered events, simulated and game-master-made |
+| Rumor | What players hear about an event; may be partial or wrong |
+
+The game master always has the final say. Suggested moves never become events without approval,
+and players must never see hidden events.
+
+### Hard Problems
+
+- **Seed changes:** changing a map setting regenerates everything, which would break a world
+  that already has history. So terrain locks while a world has any events. Worlds save
+  terrain settings, not the grid, and refer to regions by number, so changing the engine's
+  terrain or region output breaks saved worlds; see
+  `WORLD_FORMAT_VERSION`.
+- **Edits that ripple:** changing the past must update what follows without erasing the user's
+  other changes
+- **Interesting history:** it has to read as stories with causes, not a list of random events
+- **Looks:** people share beautiful maps; ours has shaded relief but is still pixelated up close
+- **Reuse:** people may use it once and leave. Between-session updates are the answer to test.
+- **Low prices:** at $25/yr, 1,000 subscribers is $25,000/yr before costs
+
+### Open Questions
+
+- Do game masters want simulated history, between-session changes, or both?
+- How do they track world changes today?
+- How much should the simulation decide, and how much should the game master?
+- Browser only, or accounts and a server? Sharing and player views probably need a server.
+- Keep the Terrafactorem name?
+
+### Next Steps
+
+1. Try Gleba and Cartogenesis
+2. Ask about five game masters how they handle world changes between sessions
+3. Prototype the faction tracker on the generated states
+
+## Research
+
+From search summaries on 2026-12-29, not verified first-hand. Check before relying on it.
+
+| Product | Notes |
+|---|---|
+| [Azgaar](https://github.com/Azgaar/Fantasy-Map-Generator) | Free, MIT; terrain, rivers, cultures, states, editing |
+| [Gleba](https://calandiel.itch.io/gleba) | World simulator in development; looks closest to this idea |
+| [Cartogenesis](https://cartogenesis.com/) | Map generator that adds realms and peoples |
+| [World Orogen](https://orogen.studio/generate) | Tectonics, climate, and rivers in the browser |
+| [World Anvil](https://kindlepreneur.com/world-anvil/) | Worldbuilding notes and lore, about $3-25/mo |
+| LegendKeeper | Worldbuilding notes and lore |
+| [Inkarnate](https://inkarnate.com/faq) | Hand-made maps, listed from $25/yr |
+| Wonderdraft | Hand-made maps, one-time purchase |
+
+Not confirmed: whether anyone already offers an editable, ongoing world history for game
+masters. No research has been done on faction tracker or session recap competitors.
+
+The original idea note is `../brainstorming/living-campaign-world.md`. Session recaps, a possible
+later feature, need every player's consent to record; see `../brainstorming/stream-clip-finder.md`.
+
+## Hosting
+
+Not deployed. The old AWS setup is gone, so these are dead leftovers; don't run or extend them:
+`index.ts` (root), `Pulumi.yaml`, `Pulumi.dev.yaml`, `.github/workflows/deploy.yml.txt`, and the
+root `preview`, `up`, and `destroy` scripts.
+
+New hosting goes on the k3s cluster described in `../CLAUDE.md`. The container must listen on
+`PORT` (default 3000) and return 200 from `GET /health`; the `Dockerfile` already does this.
+
+## Known Cleanup
+
+- `src/node_modules` and `src/dist` are committed to git (about 12,500 files). `.gitignore` only
+  covers the root `node_modules`. Ask before removing them from tracking.

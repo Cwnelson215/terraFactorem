@@ -6,6 +6,7 @@ function Slider({
   min,
   max,
   step,
+  format,
   onChange,
 }: {
   label: string;
@@ -13,13 +14,14 @@ function Slider({
   min: number;
   max: number;
   step: number;
+  format: (v: number) => string;
   onChange: (v: number) => void;
 }) {
   return (
     <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <span style={{ fontSize: 12, display: "flex", justifyContent: "space-between" }}>
         <span>{label}</span>
-        <span style={{ opacity: 0.7 }}>{value}</span>
+        <span style={{ opacity: 0.7 }}>{format(value)}</span>
       </span>
       <input
         type="range"
@@ -32,6 +34,10 @@ function Slider({
       />
     </label>
   );
+}
+
+function formatLatitude(v: number): string {
+  return v === 0 ? "Equator" : `${Math.abs(v)}°${v > 0 ? "N" : "S"}`;
 }
 
 export default function GenerationPanel() {
@@ -81,45 +87,67 @@ export default function GenerationPanel() {
       </div>
 
       <Slider
-        label="Scale"
-        value={params.scale}
-        min={20}
-        max={500}
-        step={10}
-        onChange={(v) => setParams({ scale: v })}
+        label="Land"
+        value={Math.round(params.landShare * 100)}
+        min={10}
+        max={80}
+        step={1}
+        format={(v) => `${v}%`}
+        onChange={(v) => setParams({ landShare: v / 100 })}
       />
       <Slider
-        label="Octaves"
-        value={params.octaves}
-        min={1}
+        label="Tectonic plates"
+        value={params.plates}
+        min={3}
+        max={24}
+        step={1}
+        format={String}
+        onChange={(v) => setParams({ plates: v })}
+      />
+      <Slider
+        label="Erosion"
+        value={params.erosion}
+        min={0.3}
+        max={3}
+        step={0.1}
+        format={(v) => `${v}x`}
+        onChange={(v) => setParams({ erosion: v })}
+      />
+      <Slider
+        label="Latitude"
+        value={params.latitude}
+        min={-60}
+        max={60}
+        step={5}
+        format={formatLatitude}
+        onChange={(v) => setParams({ latitude: v })}
+      />
+      <Slider
+        label="Temperature"
+        value={params.temperature}
+        min={-10}
         max={10}
         step={1}
-        onChange={(v) => setParams({ octaves: v })}
+        format={(v) => `${v > 0 ? "+" : ""}${v}°C`}
+        onChange={(v) => setParams({ temperature: v })}
       />
       <Slider
-        label="Persistence"
-        value={params.persistence}
-        min={0.1}
-        max={0.9}
-        step={0.05}
-        onChange={(v) => setParams({ persistence: v })}
-      />
-      <Slider
-        label="Lacunarity"
-        value={params.lacunarity}
-        min={1}
-        max={4}
+        label="Rainfall"
+        value={params.rainfall}
+        min={0.3}
+        max={2}
         step={0.1}
-        onChange={(v) => setParams({ lacunarity: v })}
+        format={(v) => `${v}x`}
+        onChange={(v) => setParams({ rainfall: v })}
       />
 
       <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
         <input
           type="checkbox"
-          checked={params.islandMask}
-          onChange={(e) => setParams({ islandMask: e.target.checked })}
+          checked={params.oceanEdges}
+          onChange={(e) => setParams({ oceanEdges: e.target.checked })}
         />
-        Island mask
+        Ocean on all sides
       </label>
     </div>
   );

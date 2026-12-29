@@ -8,6 +8,8 @@
     "dev": "cd src && npm run dev",
     "build": "cd src && npm run build",
     "start": "cd src && npm start",
+    "test": "cd src && npm test",
+    "typecheck": "cd src && npm run typecheck",
     "preview": "pulumi preview",
     "up": "pulumi up",
     "destroy": "pulumi destroy"
