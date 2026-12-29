@@ -1,43 +1,33 @@
-import Header from "./components/layout/Header";
-import Sidebar from "./components/layout/Sidebar";
-import ViewToggle from "./components/layout/ViewToggle";
-import PeoplesPanel from "./components/peoples/PeoplesPanel";
-import Canvas2DView from "./components/map2d/Canvas2DView";
+import type { ComponentType } from "react";
+import GazetteerLayout from "./components/layouts/GazetteerLayout";
+import ModuleLayout from "./components/layouts/ModuleLayout";
+import ReliefLayout from "./components/layouts/ReliefLayout";
+import SurveyLayout from "./components/layouts/SurveyLayout";
+import SettingsDialog from "./components/settings/SettingsDialog";
 import { useMapGeneration } from "./hooks/useMapGeneration";
+import { useSettingsStore } from "./hooks/useSettingsStore";
 import { useUndoKeys } from "./hooks/useUndoKeys";
-import { useMapStore } from "./hooks/useMapStore";
+import { useWarnBeforeClosing } from "./hooks/useWarnBeforeClosing";
+import type { SkinId } from "./skins";
+
+const LAYOUTS: Record<SkinId, ComponentType> = {
+  relief: ReliefLayout,
+  survey: SurveyLayout,
+  module: ModuleLayout,
+  gazetteer: GazetteerLayout,
+};
 
 export default function App() {
   useMapGeneration();
   useUndoKeys();
-  const viewMode = useMapStore((s) => s.viewMode);
+  useWarnBeforeClosing();
+  const { skin, open, setOpen } = useSettingsStore();
+  const Layout = LAYOUTS[skin];
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
-      <Header />
-      <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
-        <Sidebar />
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-          <ViewToggle />
-          <div style={{ flex: 1, position: "relative", overflow: "hidden" }}>
-            {viewMode === "2d" && <Canvas2DView />}
-            {viewMode === "3d" && (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  height: "100%",
-                  opacity: 0.5,
-                }}
-              >
-                3D view coming soon
-              </div>
-            )}
-          </div>
-        </div>
-        <PeoplesPanel />
-      </div>
+    <div className="app" data-skin={skin}>
+      <Layout />
+      {open && <SettingsDialog onClose={() => setOpen(false)} />}
     </div>
   );
 }

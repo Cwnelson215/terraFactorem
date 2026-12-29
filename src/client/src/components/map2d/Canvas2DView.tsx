@@ -1,16 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MapData } from "../../engine/types";
-import { isWater } from "../../engine/regions";
+import { isWater, type MapData } from "../../engine/types";
 import { useEditorStore } from "../../hooks/useEditorStore";
 import { useMapPending, useMapStore } from "../../hooks/useMapStore";
+import { useSettingsStore } from "../../hooks/useSettingsStore";
 import { useWorldState, useWorldStore } from "../../hooks/useWorldStore";
 import { replayEvents } from "../../world/replay";
-import { layerHolders, layerLabels, renderMap, riverPaths } from "./renderMap";
+import { MAP_STYLES, type MapStyle } from "./mapStyles";
+import {
+  layerHolders,
+  layerLabels,
+  mapColors,
+  renderCloseUp,
+  renderOverview,
+  riverPaths,
+} from "./renderMap";
 
 /** Mouse travel, in pixels, before a press counts as a drag instead of a click. */
 const CLICK_SLOP = 4;
+/** Cells larger than this many pixels are redrawn smoothly once the view settles. */
+const CLOSE_UP_SCALE = 1.2;
+const SETTLE_MS = 120;
+const MAX_ZOOM = 20;
 
-export default function Canvas2DView() {
+/** Space, in pixels, that controls cover around the map when it's fitted to the screen. */
+export interface Insets {
+  top?: number;
+  bottom?: number;
+}
+
+const NO_INSETS: Insets = {};
+
+export default function Canvas2DView({ insets = NO_INSETS }: { insets?: Insets }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const mapData = useMapStore((s) => s.mapData);
   const error = useMapStore((s) => s.error);
@@ -21,39 +41,48 @@ export default function Canvas2DView() {
   const tool = useEditorStore((s) => s.tool);
   const selectedId = useEditorStore((s) => s.selectedId);
   const state = useWorldState();
+  const style = MAP_STYLES[useSettingsStore((s) => s.skin)];
+  const latitude = useMapStore((s) => s.mapParams?.latitude ?? 0);
 
   // Pan/zoom state as refs to avoid re-renders during drag
   const offset = useRef({ x: 0, y: 0 });
   const zoom = useRef(1);
   const [panning, setPanning] = useState(false);
 
-  const image = useMemo(
-    () => mapData && renderMap(mapData, state, layer, selectedId),
-    [mapData, state, layer, selectedId]
+  const colors = useMemo(
+    () => mapData && mapColors(mapData, state, layer, selectedId, style),
+    [mapData, state, layer, selectedId, style]
   );
+  const image = useMemo(() => colors && renderOverview(colors), [colors]);
   const rivers = useMemo(() => (mapData ? riverPaths(mapData) : []), [mapData]);
   const labels = useMemo(
     () => (mapData ? layerLabels(mapData, state, layer) : []),
     [mapData, state, layer]
   );
 
-  const draw = useCallback(() => {
+  const settleTimer = useRef<ReturnType<typeof setTimeout>>();
+  const drawAt = useCallback((closeUp: boolean) => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx || !mapData || !image) return;
+    if (!canvas || !ctx || !mapData || !image || !colors) return;
 
-    const { scale, left, top } = placement(canvas, mapData, zoom.current, offset.current);
+    const { scale, left, top } = placement(canvas, mapData, zoom.current, offset.current, insets);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(image, left, top, mapData.width * scale, mapData.height * scale);
+    if (closeUp) {
+      renderCloseUp(colors, ctx, { scale, left, top });
+    } else {
+      ctx.imageSmoothingEnabled = scale < 1;
+      ctx.drawImage(image, left, top, mapData.width * scale, mapData.height * scale);
+    }
 
     ctx.save();
     ctx.translate(left, top);
     ctx.scale(scale, scale);
     ctx.lineCap = "round";
-    ctx.strokeStyle = "#39699f";
+    ctx.strokeStyle = style.river;
     for (const { path, width } of rivers) {
-      ctx.lineWidth = Math.max(width, 0.6 / scale);
+      // Widen more slowly than the map does, or rivers would swallow close-ups
+      ctx.lineWidth = Math.max(0.6, width * Math.min(scale, scale ** 0.5)) / scale;
       ctx.stroke(path);
     }
     ctx.restore();
@@ -62,39 +91,83 @@ export default function Canvas2DView() {
     const toScreen = (p: { x: number; y: number }) =>
       [left + (p.x + 0.5) * scale, top + (p.y + 0.5) * scale] as const;
     ctx.lineJoin = "round";
+    if (style.graticule) drawLatitudes(ctx, mapData, style.graticule, latitude, { scale, top });
     if (layer === "states") {
       for (const { capital } of state.factions.values()) {
         const region = capital === null ? undefined : mapData.regionMap.regions[capital];
         if (!region) continue;
+        const [x, y] = toScreen(region);
         ctx.beginPath();
-        ctx.arc(...toScreen(region), 4, 0, Math.PI * 2);
-        ctx.fillStyle = "#fff";
-        ctx.strokeStyle = "#1a1a2e";
+        if (style.capital.square) ctx.rect(x - 4, y - 4, 8, 8);
+        else ctx.arc(x, y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = style.capital.fill;
+        ctx.strokeStyle = style.capital.stroke;
         ctx.lineWidth = 2;
         ctx.fill();
         ctx.stroke();
       }
     }
     ctx.textAlign = "center";
-    ctx.textBaseline = "bottom";
-    ctx.fillStyle = "#fff";
-    ctx.strokeStyle = "rgba(15, 15, 30, 0.85)";
+    ctx.textBaseline = "middle";
     ctx.lineWidth = 3;
     for (const label of labels) {
-      const size = Math.max(11, Math.min(26, Math.sqrt(label.size) * scale * 0.12));
-      ctx.font = `600 ${size}px Georgia, serif`;
+      const size = Math.max(13, Math.min(26, Math.sqrt(label.size) * scale * 0.12));
+      ctx.font = labelFont(style, size);
       const [x, y] = toScreen(label);
-      ctx.strokeText(label.text, x, y - 6);
-      ctx.fillText(label.text, x, y - 6);
+      const middle = y - 6 - size / 2;
+      const { color, halo, plate } = style.label;
+      if (plate) {
+        // The selected name is reversed, as there are no colors to pick it out
+        const chosen = label.id === selectedId;
+        const width = ctx.measureText(label.text).width + 12;
+        ctx.fillStyle = chosen ? color : plate;
+        ctx.fillRect(x - width / 2, middle - size * 0.7, width, size * 1.4);
+        ctx.fillStyle = chosen ? plate : color;
+      } else {
+        ctx.fillStyle = color;
+      }
+      if (halo) {
+        ctx.strokeStyle = halo;
+        ctx.strokeText(label.text, x, middle);
+      }
+      ctx.fillText(label.text, x, middle);
     }
-  }, [mapData, image, rivers, labels, layer, state]);
+  }, [mapData, image, colors, rivers, labels, layer, state, style, latitude, selectedId, insets]);
+
+  // Draw quickly while things move, then sharply once they stop
+  const draw = useCallback(() => {
+    drawAt(false);
+    clearTimeout(settleTimer.current);
+    const canvas = canvasRef.current;
+    if (!canvas || !mapData) return;
+    const { scale } = placement(canvas, mapData, zoom.current, offset.current, insets);
+    // Fine patterns blur when scaled at all
+    if (scale > CLOSE_UP_SCALE || style.ink) {
+      settleTimer.current = setTimeout(() => drawAt(true), SETTLE_MS);
+    }
+  }, [drawAt, mapData, style, insets]);
+  useEffect(() => () => clearTimeout(settleTimer.current), []);
 
   // Keep a stable ref to draw for listeners that outlive a render
+  const insetsRef = useRef(insets);
+  insetsRef.current = insets;
   const drawRef = useRef(draw);
   useEffect(() => {
     drawRef.current = draw;
     draw();
   }, [draw]);
+
+  // Canvas text doesn't wait for web fonts, so draw again once the skin's has loaded
+  useEffect(() => {
+    let current = true;
+    document.fonts.load(labelFont(style, 16)).then(
+      () => current && drawRef.current(),
+      () => {} // the fallback font is already showing
+    );
+    return () => {
+      current = false;
+    };
+  }, [style]);
 
   // Resize observer — stable, does not depend on draw
   useEffect(() => {
@@ -115,7 +188,18 @@ export default function Canvas2DView() {
     if (!canvas) return;
     const handler = (e: WheelEvent) => {
       e.preventDefault();
-      zoom.current = Math.max(0.1, Math.min(10, zoom.current * (e.deltaY > 0 ? 0.9 : 1.1)));
+      const before = zoom.current;
+      zoom.current = Math.max(0.1, Math.min(MAX_ZOOM, before * (e.deltaY > 0 ? 0.9 : 1.1)));
+      // Keep the point under the mouse where it is
+      const rect = canvas.getBoundingClientRect();
+      const { top = 0, bottom = 0 } = insetsRef.current;
+      const mouseX = e.clientX - rect.left - canvas.width / 2;
+      const mouseY = e.clientY - rect.top - (canvas.height + top - bottom) / 2;
+      const change = zoom.current / before;
+      offset.current = {
+        x: mouseX - (mouseX - offset.current.x) * change,
+        y: mouseY - (mouseY - offset.current.y) * change,
+      };
       drawRef.current();
     };
     canvas.addEventListener("wheel", handler, { passive: false });
@@ -127,7 +211,7 @@ export default function Canvas2DView() {
     const canvas = canvasRef.current;
     if (!canvas || !mapData || pending) return [];
     const rect = canvas.getBoundingClientRect();
-    const { scale, left, top } = placement(canvas, mapData, zoom.current, offset.current);
+    const { scale, left, top } = placement(canvas, mapData, zoom.current, offset.current, insets);
     const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / scale));
     const found = new Set<number>();
     for (let i = 0; i <= steps; i++) {
@@ -192,11 +276,9 @@ export default function Canvas2DView() {
     <>
       <canvas
         ref={canvasRef}
+        className="map-canvas"
         style={{
-          display: "block",
-          width: "100%",
-          height: "100%",
-          touchAction: "none",
+          background: style.background,
           cursor: panning ? "grabbing" : tool === "select" ? "grab" : "crosshair",
         }}
         onPointerDown={handlePointerDown}
@@ -205,17 +287,7 @@ export default function Canvas2DView() {
         <div
           role={error ? "alert" : "status"}
           aria-label="Map status"
-          style={{
-            position: "absolute",
-            top: 12,
-            left: "50%",
-            transform: "translateX(-50%)",
-            padding: "6px 14px",
-            borderRadius: 4,
-            background: "rgba(22, 22, 42, 0.9)",
-            fontSize: 13,
-            pointerEvents: "none",
-          }}
+          className="map-status"
         >
           {error ?? "Shaping the land…"}
         </div>
@@ -229,13 +301,59 @@ interface Point {
   y: number;
 }
 
-function placement(canvas: HTMLCanvasElement, map: MapData, zoom: number, offset: Point) {
-  const scale = zoom * Math.min(canvas.width / map.width, canvas.height / map.height);
+function placement(
+  canvas: HTMLCanvasElement,
+  map: MapData,
+  zoom: number,
+  offset: Point,
+  { top: above = 0, bottom: below = 0 }: Insets
+) {
+  const space = Math.max(1, canvas.height - above - below);
+  const scale = zoom * Math.min(canvas.width / map.width, space / map.height);
   return {
     scale,
     left: canvas.width / 2 + offset.x - (map.width * scale) / 2,
-    top: canvas.height / 2 + offset.y - (map.height * scale) / 2,
+    top: above + space / 2 + offset.y - (map.height * scale) / 2,
   };
+}
+
+function labelFont(style: MapStyle, size: number): string {
+  return style.label.font.replace("{size}", String(Math.round(size)));
+}
+
+const KM_PER_DEGREE = 111.2;
+
+/** Lines of latitude across the whole view, as close together as leaves room to read them. */
+function drawLatitudes(
+  ctx: CanvasRenderingContext2D,
+  map: MapData,
+  look: NonNullable<MapStyle["graticule"]>,
+  middle: number,
+  { scale, top }: { scale: number; top: number }
+) {
+  const { width, height } = ctx.canvas;
+  const perDegree = ((KM_PER_DEGREE * map.height) / map.sizeKm) * scale;
+  const step = [1, 2, 5, 10, 20].find((degrees) => degrees * perDegree >= 80) ?? 30;
+  const center = top + (map.height * scale) / 2;
+  const latitudeAt = (y: number) => middle + (center - y) / perDegree;
+  ctx.save();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = look.line;
+  ctx.fillStyle = look.text;
+  ctx.font = look.font;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "bottom";
+  const first = Math.max(-90, Math.ceil(latitudeAt(height) / step) * step);
+  for (let degrees = first; degrees <= Math.min(90, latitudeAt(0)); degrees += step) {
+    const y = Math.round(center - (degrees - middle) * perDegree) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+    ctx.stroke();
+    const side = degrees > 0 ? "N" : degrees < 0 ? "S" : "";
+    ctx.fillText(`${Math.abs(degrees)}°${side}`, 8, y - 3);
+  }
+  ctx.restore();
 }
 
 /** Read straight from the stores: strokes outlive the render that started them. */

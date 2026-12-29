@@ -39,16 +39,20 @@ npm test           # engine and world modules, using Node's test runner through 
 - `src/index.ts`: Express server. `GET /health` returns 200; everything else serves the client.
 - `src/client/src/engine/`: map generation in plain TypeScript, with no React
   - `generateMap.ts`: the entry point, running the steps below in order; `mapWorker.ts` runs it in
-    a web worker because it takes 2-3 seconds
+    a web worker because it takes about 4 seconds
   - `tectonics.ts`: plates, continental crust, uplift where plates meet, and sea level
+  - `refine.ts`: enlarges the half-size map used for plates and early erosion, adding detail
   - `erosion.ts`, `drainage.ts`: rivers cut the rising land (stream power law); water routing
-  - `climate.ts`: temperature and seasonal rain from latitude, height, wind, and mountains
-  - `biomes.ts`: biomes from climate, following Köppen; `rivers.ts`: river flow and lakes
-  - `noise.ts`, `grid.ts`, `heap.ts`, `scale.ts`: helpers; the map spans 50° of latitude (5,500 km)
+  - `ocean.ts`: wind-driven currents (Stommel's model) and upwelling, and the heat they move
+  - `climate.ts`, `wind.ts`, `carry.ts`: temperature and seasonal rain from latitude, height, wind, and mountains
+  - `biomes.ts`: biomes from climate, following Köppen; `rivers.ts`, `deltas.ts`: river flow,
+    lakes, and deltas
+  - `noise.ts`, `grid.ts`, `heap.ts`, `scale.ts`: helpers. `sizeKm` sets the real size; give
+    distances in km, not cells, so results don't depend on resolution
   - `regions.ts`: splits land into small numbered regions, the unit of territory, with land and
     sea links between them
   - `peoples.ts`, `names.ts`: place cultures and states on regions; names, colors
-  - `types.ts`: `GenerationParams`, `MapData`, `RegionMap`, and the defaults (512x512)
+  - `types.ts`: `GenerationParams`, `MapData`, `RegionMap`, and the defaults (1024x1024)
 - `src/client/src/world/`: the saved world, in plain TypeScript with no React
   - `types.ts`: `World`, `WorldEvent`, `Effect`, `Move`, `Rumor`, and the derived `WorldState`
   - `replay.ts`: `replayEvents()` works out cultures, factions, and territory at a date,
@@ -60,10 +64,18 @@ npm test           # engine and world modules, using Node's test runner through 
 - `src/client/src/hooks/useEditorStore.ts`: map layer, tool, and selection; never saved
 - `src/client/src/hooks/useMapStore.ts`: Zustand store for settings, map data, and view mode
 - `src/client/src/hooks/useMapGeneration.ts`: regenerates 300 ms after a setting changes
-- `src/client/src/components/map2d/Canvas2DView.tsx`: canvas view with pan, zoom, and painting;
-  `renderMap.ts` draws the pixels
-- `src/client/src/components/peoples/PeoplesPanel.tsx`: generates and edits cultures and states
-- `src/client/src/components/controls/`, `layout/`: sidebar controls and page layout
+- `src/client/src/skins.ts`, `hooks/useSettingsStore.ts`: the skins, and the chosen one (kept in
+  localStorage, since there are no accounts). Open relief is the default
+- `src/client/src/components/layouts/`: one layout per skin, each arranging the same shared
+  controls. Put new controls in shared components, then place them in all four layouts
+- `src/client/src/styles/`: `base.css` for shared structure, plus one file per skin, scoped by
+  `[data-skin]`. Fonts come from Google Fonts, linked in `index.html`
+- `src/client/src/components/map2d/`: `Canvas2DView.tsx` handles pan, zoom, and painting;
+  `mapStyles.ts` holds how each skin draws the map; `renderMap.ts` draws any style, as an
+  overview and as a smooth close-up once the view stops moving; `fields.ts` has distance helpers
+- `src/client/src/components/peoples/`: generates, lists, and edits cultures and states
+- `src/client/src/components/controls/`, `world/`, `settings/`, `layout/`: terrain settings, world
+  name and files, the settings dialog, and small shared pieces
 - `src/client/alea.ts`: the seeded random number generator
 
 The map is a pixel grid: `MapData` holds elevation in meters and biome per cell, plus
@@ -89,7 +101,10 @@ Keep `engine/` free of React, and use seeded randomness (`alea`) there, never `M
 - **Use this app's own terrain as the base**, adding only what history needs. Importing Azgaar
   maps could come later as an option.
 - **Make terrain as realistic as possible**, by simulating causes instead of shaping noise. Not
-  modeled: ocean currents, sediment beyond filling hollows, plates changing over time, salt lakes.
+  modeled: plates changing direction (old ranges are approximated with noise, and it would add
+  little), sediment beyond deltas and filled hollows, salt lakes.
+- **Four skins, with Open relief as the default.** A skin changes the layout and the map style,
+  never the world
 - **Cultures and states are generated, and everything about them is editable.** A state is a
   faction with `kind: "state"`; other factions are `"group"`.
 
@@ -129,7 +144,7 @@ and players must never see hidden events.
 - **Edits that ripple:** changing the past must update what follows without erasing the user's
   other changes
 - **Interesting history:** it has to read as stories with causes, not a list of random events
-- **Looks:** people share beautiful maps; ours has shaded relief but is still pixelated up close
+- **Looks:** people share beautiful maps; ours has four map styles, but no way to export a picture
 - **Reuse:** people may use it once and leave. Between-session updates are the answer to test.
 - **Low prices:** at $25/yr, 1,000 subscribers is $25,000/yr before costs
 

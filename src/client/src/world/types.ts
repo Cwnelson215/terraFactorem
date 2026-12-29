@@ -5,7 +5,7 @@ import type { GenerationParams } from "../engine/types";
  * versions in parseWorld. Terrain is saved as settings and regenerated on load,
  * so changing what the engine produces for the same settings counts too.
  */
-export const WORLD_FORMAT_VERSION = 2;
+export const WORLD_FORMAT_VERSION = 3;
 
 export type EventId = string;
 export type FactionId = string;

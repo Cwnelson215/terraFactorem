@@ -27,8 +27,8 @@ interface Plate {
 const MAX_UPLIFT = 4.5e-4;
 /** Slow rise of old, quiet land. */
 const BASE_UPLIFT = 2.5e-5;
-/** Enclosed water smaller than this many cells isn't a sea. */
-const MIN_SEA_SIZE = 400;
+/** Enclosed water smaller than this share of the map isn't a sea. */
+const MIN_SEA_SHARE = 1 / 650;
 
 /**
  * Lay out moving plates and continental crust, then raise land where plates meet:
@@ -66,7 +66,7 @@ export function generateTectonics(params: GenerationParams): Tectonics {
     const mine = plateAt[cell];
     const theirs = plateAt[from] === mine ? other[from] : plateAt[from];
     const closing = closingSpeed(plates[mine], plates[theirs], boundaryX, boundaryY, height);
-    const vary = 0.65 + 0.7 * (0.5 + 0.5 * fbm(rough, x, y, 3, 0.5, 2, 45));
+    const vary = 0.65 + 0.7 * (0.5 + 0.5 * fbm(rough, x * km, y * km, 3, 0.5, 2, 490));
 
     const here = isContinent(cell);
     const farSide = clampCell(
@@ -85,7 +85,7 @@ export function generateTectonics(params: GenerationParams): Tectonics {
         shift[cell] = -3000 * closing * bell(distance, 40, 90);
       } else if (mine < theirs) {
         // Volcanoes, so islands instead of a continuous wall
-        const islands = smoothstep(-0.15, 0.45, fbm(rough, x, y, 4, 0.55, 2, 28));
+        const islands = smoothstep(-0.15, 0.45, fbm(rough, x * km, y * km, 4, 0.55, 2, 300));
         shift[cell] = 5600 * closing * islands * bell(distance, 130, 90);
         lift[cell] = closing * 0.6 * islands * bell(distance, 130, 90);
       } else {
@@ -116,13 +116,7 @@ export function generateTectonics(params: GenerationParams): Tectonics {
     elevation[cell] -= seaLevel;
     sea[cell] = elevation[cell] <= 0 ? 1 : 0;
   }
-  eachGroup(width, height, (cell) => sea[cell] === 1, (cells, touchesEdge) => {
-    if (touchesEdge || cells.length >= MIN_SEA_SIZE) return;
-    for (const cell of cells) {
-      sea[cell] = 0;
-      elevation[cell] = 1;
-    }
-  });
+  removePonds(elevation, sea, width, height);
 
   // Worn-down ranges from older collisions, away from today's boundaries
   const old = createSeededNoise(seed + 303);
@@ -131,13 +125,30 @@ export function generateTectonics(params: GenerationParams): Tectonics {
     if (sea[cell]) continue;
     const x = cell % width;
     const y = Math.floor(cell / width);
-    const ridge = 1 - Math.abs(fbm(old, x, y, 3, 0.5, 2, width * 0.35));
+    const ridge = 1 - Math.abs(fbm(old, x * km, y * km, 3, 0.5, 2, 1900));
     const ancient = 0.13 * smoothstep(0.86, 1, ridge);
     uplift[cell] =
-      BASE_UPLIFT * (0.6 + 0.8 * (0.5 + 0.5 * fbm(rough, x, y, 3, 0.5, 2, 80))) +
+      BASE_UPLIFT * (0.6 + 0.8 * (0.5 + 0.5 * fbm(rough, x * km, y * km, 3, 0.5, 2, 870))) +
       MAX_UPLIFT * Math.max(ancient, liftSmooth[cell]);
   }
   return { elevation, sea, uplift, rift };
+}
+
+/** Turn small enclosed patches of sea into land. */
+export function removePonds(
+  elevation: Float32Array,
+  sea: Uint8Array,
+  width: number,
+  height: number
+): void {
+  const smallest = width * height * MIN_SEA_SHARE;
+  eachGroup(width, height, (cell) => sea[cell] === 1, (cells, touchesEdge) => {
+    if (touchesEdge || cells.length >= smallest) return;
+    for (const cell of cells) {
+      sea[cell] = 0;
+      elevation[cell] = 1;
+    }
+  });
 }
 
 function createPlates({ plates, width, height }: GenerationParams, rng: () => number): Plate[] {

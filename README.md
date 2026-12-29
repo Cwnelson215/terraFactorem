@@ -12,13 +12,16 @@ result. The living history features are planned, not built.
   and mountains decide where it rains
 - Seeded, so the same seed and settings always give the same map
 - Three land shapes: continent, archipelago, and pangaea
-- Rivers, lakes, and 13 land biomes based on the real Köppen climate system
-- Settings for land area, plates, erosion, latitude, temperature, and rainfall
+- Ocean currents that warm some coasts and turn others to desert
+- Rivers, deltas, lakes, and 14 land biomes based on the real Köppen climate system
+- Settings for map size (1,000 to 6,000 km), land area, plates, erosion, latitude, temperature, and rainfall
 - A random seed button
 - Generated cultures and states with their own names, borders, and capitals
 - Editing for all of them: paint borders, rename, recolor, move capitals, add, delete, and undo
 - Named worlds saved in your browser, with export and import as a file
 - A 2D view with pan and zoom (the 3D button is only a placeholder)
+- Four skins, chosen in Settings, that change the layout and how the map is drawn: Open relief
+  (the default), Survey sheet, One-ink module, and Gazetteer
 
 ## What's planned
 

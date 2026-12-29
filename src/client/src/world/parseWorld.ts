@@ -37,9 +37,9 @@ export function parseWorld(data: unknown): World {
   if (typeof version === "number" && version > WORLD_FORMAT_VERSION) {
     throw new WorldFormatError("This world was saved by a newer version of Terrafactorem");
   }
-  if (version === 1) {
+  if (version === 1 || version === 2) {
     throw new WorldFormatError(
-      "This world was made with the old map generator, which can't recreate its map anymore"
+      "This world was made with an older map generator, which can't recreate its map anymore"
     );
   }
   if (version !== WORLD_FORMAT_VERSION) {
@@ -71,6 +71,7 @@ function terrain(value: unknown, path: string): GenerationParams {
     oceanEdges: boolean(o.oceanEdges, `${path}.oceanEdges`),
     plates: integer(o.plates, `${path}.plates`, 2, 40),
     erosion: within(o.erosion, `${path}.erosion`, 0.1, 10),
+    sizeKm: within(o.sizeKm, `${path}.sizeKm`, 500, 8000),
     latitude: within(o.latitude, `${path}.latitude`, -65, 65),
     temperature: within(o.temperature, `${path}.temperature`, -30, 30),
     rainfall: within(o.rainfall, `${path}.rainfall`, 0, 5),

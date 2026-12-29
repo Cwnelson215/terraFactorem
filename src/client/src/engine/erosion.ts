@@ -26,7 +26,8 @@ export function erode(
   rain?: Float32Array
 ): void {
   const { width, height, seed } = params;
-  const cellMeters = cellKm(params) * 1000;
+  const km = cellKm(params);
+  const cellMeters = km * 1000;
   const cellArea = cellMeters ** 2;
 
   // Harder and softer rock, which also keeps valleys from looking too regular
@@ -34,7 +35,15 @@ export function erode(
   const erodibility = new Float32Array(elevation.length);
   for (let cell = 0; cell < elevation.length; cell++) {
     if (sea[cell]) continue;
-    const hardness = fbm(rock, cell % width, Math.floor(cell / width), 4, 0.6, 2, 30);
+    const hardness = fbm(
+      rock,
+      (cell % width) * km,
+      Math.floor(cell / width) * km,
+      5,
+      0.6,
+      2,
+      325
+    );
     erodibility[cell] = ERODIBILITY * params.erosion * Math.exp(1.1 * hardness);
   }
 

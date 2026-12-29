@@ -1,6 +1,9 @@
-import { bell, blur, clamp } from "./grid";
-import { cellKm, latitudeAt } from "./scale";
+import { carry } from "./carry";
+import { bell, blur, clamp, interpolate } from "./grid";
+import type { Ocean } from "./ocean";
+import { cellKm, latitudeAt, sunTemperature } from "./scale";
 import type { GenerationParams } from "./types";
+import { prevailingWind } from "./wind";
 
 export interface Climate {
   /** Yearly average, in °C. */
@@ -16,8 +19,8 @@ export interface Climate {
 
 /** °C lost per meter climbed. */
 const LAPSE_RATE = 0.0065;
-/** Climate is worked out on a coarser grid: weather is smoother than terrain. */
-const COARSE = 4;
+/** Climate is worked out on a grid this wide: weather is smoother than terrain. */
+const CLIMATE_WIDTH = 128;
 /** The wind and rain belts follow the sun north and south by this many degrees. */
 const BELT_SHIFT = 8;
 /** Enough for the water balance to settle. */
@@ -32,16 +35,19 @@ const RECYCLED = 0.4;
  * Temperature comes from latitude, height, and distance from the sea. Rain comes
  * from following water in the air: it evaporates from warm sea, blows along the
  * prevailing winds, and falls where air rises, which leaves land behind
- * mountains and deep inland dry. Ocean currents aren't modeled.
+ * mountains and deep inland dry. Air also carries the warmth or chill of ocean
+ * currents ashore, and chilled air rarely rains.
  */
 export function generateClimate(
   params: GenerationParams,
   elevation: Float32Array,
-  sea: Uint8Array
+  sea: Uint8Array,
+  ocean: Ocean
 ): Climate {
   const { width, height } = params;
   const total = width * height;
   const km = cellKm(params);
+  const coarseness = Math.max(1, Math.round(width / CLIMATE_WIDTH));
 
   const inland = blur(
     Float32Array.from(sea, (s) => 1 - s),
@@ -54,23 +60,21 @@ export function generateClimate(
   for (let cell = 0; cell < total; cell++) {
     const latitude = latitudeAt(params, Math.floor(cell / width));
     temperature[cell] =
-      27 -
-      0.0078 * latitude ** 2 +
-      params.temperature -
+      sunTemperature(params, latitude) -
       LAPSE_RATE * Math.max(0, elevation[cell]);
     seasonality[cell] = (2 + 0.36 * Math.abs(latitude)) * (0.3 + 0.7 * inland[cell]);
   }
 
   // Average down to the coarse grid
-  const w = Math.ceil(width / COARSE);
-  const h = Math.ceil(height / COARSE);
+  const w = Math.ceil(width / coarseness);
+  const h = Math.ceil(height / coarseness);
   const coarse = (source: ArrayLike<number>) => {
     const sum = new Float32Array(w * h);
     const count = new Float32Array(w * h);
     for (let cell = 0; cell < total; cell++) {
       const target =
-        Math.floor(Math.floor(cell / width) / COARSE) * w +
-        Math.floor((cell % width) / COARSE);
+        Math.floor(Math.floor(cell / width) / coarseness) * w +
+        Math.floor((cell % width) / coarseness);
       sum[target] += source[cell];
       count[target]++;
     }
@@ -78,6 +82,18 @@ export function generateClimate(
   };
   const ground = coarse(elevation.map((e) => Math.max(0, e)));
   const wet = coarse(sea);
+  const coarseKm = km * coarseness;
+  const seaAnomaly = Float32Array.from({ length: w * h }, (_, cell) =>
+    ocean.anomalyAt(((cell % w) + 0.5) * coarseKm, (Math.floor(cell / w) + 0.5) * coarseKm)
+  );
+  const rowLatitude = (y: number) =>
+    latitudeAt(params, y * coarseness + (coarseness - 1) / 2);
+  const airAnomaly = carrySeaAir(w, h, coarseKm, rowLatitude, wet, seaAnomaly);
+  const toFine = (data: Float32Array, x: number, y: number) =>
+    interpolate(data, w, h, (x + 0.5) / coarseness - 0.5, (y + 0.5) / coarseness - 0.5);
+  for (let cell = 0; cell < total; cell++) {
+    temperature[cell] += toFine(airAnomaly, cell % width, Math.floor(cell / width));
+  }
   const meanTemperature = coarse(temperature);
   const swing = coarse(seasonality);
 
@@ -85,13 +101,14 @@ export function generateClimate(
     const rain = simulateRain({
       width: w,
       height: h,
-      cellKm: km * COARSE,
+      cellKm: coarseKm,
       ground,
       wet,
-      latitude: (y) => latitudeAt(params, y * COARSE + (COARSE - 1) / 2),
+      latitude: rowLatitude,
+      airAnomaly,
       beltShift: sign * BELT_SHIFT,
       temperature: meanTemperature.map((t, cell) => {
-        const latitude = latitudeAt(params, Math.floor(cell / w) * COARSE);
+        const latitude = latitudeAt(params, Math.floor(cell / w) * coarseness);
         return t + sign * clamp(latitude / 10, -1, 1) * swing[cell] * 0.7;
       }),
     });
@@ -101,7 +118,7 @@ export function generateClimate(
         fine[y * width + x] =
           params.rainfall *
           HALF_YEAR_DAYS *
-          interpolate(rain, w, h, (x + 0.5) / COARSE - 0.5, (y + 0.5) / COARSE - 0.5);
+          toFine(rain, x, y);
       }
     }
     return fine;
@@ -124,95 +141,97 @@ interface RainInput {
   wet: Float32Array;
   temperature: Float32Array;
   latitude: (y: number) => number;
+  /** °C that ocean currents warm or chill the air. */
+  airAnomaly: Float32Array;
   beltShift: number;
 }
 
 /** Steady balance of water carried by the wind. Returns mm of rain per day. */
 function simulateRain(input: RainInput): Float32Array {
-  const { width, height, ground, wet, temperature, latitude, beltShift } = input;
+  const { width, height, ground, wet, temperature, latitude, beltShift, airAnomaly } = input;
   const total = width * height;
 
   // The most water the air can hold, in mm; doubles about every 11°C
   const capacity = temperature.map((t) => 8 * Math.exp(0.065 * clamp(t, -40, 35)));
-  const windX = new Float32Array(height);
-  const windY = new Float32Array(height);
+  const { u, v, mixing } = windField(width, height, input.cellKm, (y) => latitude(y) - beltShift);
   const rainRate = new Float32Array(total);
-  /** Random weather that mixes neighboring air, per day. */
-  const mixing = new Float32Array(height);
-
   for (let y = 0; y < height; y++) {
-    const lat = latitude(y) - beltShift;
-    const wind = prevailingWind(lat);
-    // km per day, in cells; map y points south
-    windX[y] = (wind.east * 86.4) / input.cellKm;
-    windY[y] = (-wind.north * 86.4) / input.cellKm;
-    mixing[y] = 3 + 7 * bell(Math.abs(lat), 50, 18);
-    const rising = risingAir(lat);
+    const rising = risingAir(latitude(y) - beltShift);
     for (let x = 0; x < width; x++) {
       const cell = y * width + x;
       const west = ground[x > 0 ? cell - 1 : cell];
       const east = ground[x < width - 1 ? cell + 1 : cell];
       const north = ground[y > 0 ? cell - width : cell];
       const south = ground[y < height - 1 ? cell + width : cell];
+      // Air chilled from below stays low, which is how coastal deserts form
+      const lifted = rising * clamp(Math.exp(0.14 * airAnomaly[cell]), 0.2, 1.5);
       // Meters per day the wind is pushed up (or lets down) by the ground
-      const climb = (windX[y] * (east - west) + windY[y] * (south - north)) / 2;
+      const climb = (u[cell] * (east - west) + v[cell] * (south - north)) / 2;
       const orographic = (0.5 * climb) / VAPOR_HEIGHT;
       rainRate[cell] =
-        climb > 0 ? rising + orographic : rising * Math.max(0.25, 1 + orographic * 3);
+        climb > 0 ? lifted + orographic : lifted * Math.max(0.25, 1 + orographic * 3);
     }
   }
 
-  // A border of cells around the map holds air coming in from open sea
-  const stride = width + 2;
-  const water = new Float32Array(stride * (height + 2));
-  for (let y = 0; y < height + 2; y++) {
-    for (let x = 0; x < stride; x++) {
-      const cell = clamp(y - 1, 0, height - 1) * width + clamp(x - 1, 0, width - 1);
-      water[y * stride + x] = capacity[cell] * 0.55;
-    }
-  }
-  const rain = new Float32Array(total);
-  const update = (x: number, y: number) => {
-    const cell = y * width + x;
-    const i = (y + 1) * stride + x + 1;
-    const u = windX[y];
-    const v = windY[y];
-    const mix = mixing[y];
-    const evaporation = wet[cell] / 3;
-    const loss = rainRate[cell] * (1 - RECYCLED * (1 - wet[cell]));
-    const gain =
-      Math.abs(u) * water[u > 0 ? i - 1 : i + 1] +
-      Math.abs(v) * water[v > 0 ? i - stride : i + stride] +
-      mix * (water[i - 1] + water[i + 1] + water[i - stride] + water[i + stride]) +
-      evaporation * 0.8 * capacity[cell];
-    const flow = Math.abs(u) + Math.abs(v) + 4 * mix;
-    const next = gain / (flow + evaporation + loss);
-    water[i] = Math.min(next, capacity[cell]);
-    // Cold air drops what it can't hold, though much of that is carried on
-    const excess = Math.max(0, next - capacity[cell]);
-    rain[cell] = water[i] * rainRate[cell] + Math.min(excess * flow * 0.15, 12);
-  };
-  // Sweeping in every direction lets water cross the whole map in one pass
-  for (let pass = 0; pass < PASSES; pass++) {
-    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) update(x, y);
-    for (let y = height - 1; y >= 0; y--) for (let x = width - 1; x >= 0; x--) update(x, y);
-    for (let y = 0; y < height; y++) for (let x = width - 1; x >= 0; x--) update(x, y);
-    for (let y = height - 1; y >= 0; y--) for (let x = 0; x < width; x++) update(x, y);
-  }
+  const { value: water, excess } = carry({
+    width,
+    height,
+    u,
+    v,
+    mixing,
+    pull: wet.map((share) => share / 3),
+    target: capacity.map((c) => 0.8 * c),
+    loss: rainRate.map((rate, cell) => rate * (1 - RECYCLED * (1 - wet[cell]))),
+    // Air entering the map comes from open sea
+    outside: capacity.map((c) => 0.55 * c),
+    limit: capacity,
+    passes: PASSES,
+  });
+  // Cold air drops what it can't hold, though much of that is carried on
+  const rain = water.map((w, cell) => w * rainRate[cell] + Math.min(excess[cell] * 0.15, 12));
   return blur(rain, width, height, 1);
 }
 
-/** Trade winds to 30°, westerlies to 60°, then polar easterlies, in m/s. */
-function prevailingWind(latitude: number): { east: number; north: number } {
-  const size = Math.abs(latitude);
-  const poleward = latitude < 0 ? -1 : 1;
-  const trades = bell(size, 15, 10);
-  const westerlies = bell(size, 47, 12);
-  const polar = bell(size, 75, 10);
-  return {
-    east: -6 * trades + 8 * westerlies - 4 * polar,
-    north: poleward * (-2.5 * trades + 2 * westerlies - 1.5 * polar),
-  };
+/** Spread the warmth or chill of the sea downwind, fading over land. */
+function carrySeaAir(
+  width: number,
+  height: number,
+  km: number,
+  latitude: (y: number) => number,
+  wet: Float32Array,
+  seaAnomaly: Float32Array
+): Float32Array {
+  return carry({
+    width,
+    height,
+    ...windField(width, height, km, latitude),
+    pull: wet.map((share) => share / 1.5),
+    target: seaAnomaly,
+    loss: wet.map((share) => (1 - share) / 2.5),
+    outside: seaAnomaly,
+    passes: PASSES,
+  }).value;
+}
+
+/** Prevailing wind in cells per day, and mixing by storms. */
+function windField(
+  width: number,
+  height: number,
+  km: number,
+  latitude: (y: number) => number
+) {
+  const u = new Float32Array(width * height);
+  const v = new Float32Array(width * height);
+  const mixing = new Float32Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const lat = latitude(y);
+    const wind = prevailingWind(lat);
+    const row = [y * width, (y + 1) * width] as const;
+    u.fill((wind.east * 86.4) / km, ...row);
+    v.fill((-wind.north * 86.4) / km, ...row); // map y points south
+    mixing.fill((5500 + 13_000 * bell(Math.abs(lat), 50, 18)) / km ** 2, ...row);
+  }
+  return { u, v, mixing };
 }
 
 /**
@@ -222,25 +241,4 @@ function prevailingWind(latitude: number): { east: number; north: number } {
 function risingAir(latitude: number): number {
   const size = Math.abs(latitude);
   return 0.015 + 0.26 * bell(size, 0, 10.5) + 0.26 * bell(size, 53, 13);
-}
-
-function interpolate(
-  data: Float32Array,
-  width: number,
-  height: number,
-  x: number,
-  y: number
-): number {
-  const cx = clamp(x, 0, width - 1);
-  const cy = clamp(y, 0, height - 1);
-  const x0 = Math.floor(cx);
-  const y0 = Math.floor(cy);
-  const x1 = Math.min(width - 1, x0 + 1);
-  const y1 = Math.min(height - 1, y0 + 1);
-  const tx = cx - x0;
-  const ty = cy - y0;
-  return (
-    (data[y0 * width + x0] * (1 - tx) + data[y0 * width + x1] * tx) * (1 - ty) +
-    (data[y1 * width + x0] * (1 - tx) + data[y1 * width + x1] * tx) * ty
-  );
 }

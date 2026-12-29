@@ -5,8 +5,11 @@ import { cellKm } from "./scale";
 import type { Climate } from "./climate";
 import type { GenerationParams, River } from "./types";
 
-/** Smallest flow drawn as a river, in cubic meters per second. */
-const MIN_RIVER_FLOW = 120;
+/** Smallest flow counted as a river, in cubic meters per second. Closer maps show smaller ones. */
+export function minRiverFlow(sizeKm: number): number {
+  return (120 * sizeKm) / 5500;
+}
+
 const MIN_LAKE_DEPTH = 8;
 const MIN_LAKE_SIZE = 4;
 
@@ -30,13 +33,14 @@ export function carveLakeBasins(
   climate: Climate
 ): void {
   const { width, seed } = params;
+  const km = cellKm(params);
   const scrape = createSeededNoise(seed + 909);
   for (let cell = 0; cell < elevation.length; cell++) {
     if (sea[cell]) continue;
     const x = cell % width;
     const y = Math.floor(cell / width);
     const glacier = 1 - smoothstep(-1, 6, climate.temperature[cell]);
-    const hollow = smoothstep(0.12, 0.5, fbm(scrape, x, y, 3, 0.5, 2, 11));
+    const hollow = smoothstep(0.12, 0.5, fbm(scrape, x * km, y * km, 4, 0.5, 2, 120));
     const depth = 90 * glacier * hollow + 260 * bell(rift[cell], 1, 0.45) * hollow;
     elevation[cell] = Math.max(1, elevation[cell] - depth);
   }
@@ -72,11 +76,13 @@ export function generateRivers(
   const toFlow = (cellKm(params) ** 2 * 1000) / (365.25 * 86400);
   const flow = accumulate(drainage, (cell) => runoff(climate, cell) * toFlow);
 
+  const smallest = minRiverFlow(params.sizeKm);
+
   // Trace each river up from its mouth along the largest branch
   const upstream = new Map<number, number[]>();
   const mouths: number[] = [];
   for (const cell of order) {
-    if (flow[cell] < MIN_RIVER_FLOW) continue;
+    if (flow[cell] < smallest) continue;
     // Rivers fill the hollows they cross with sediment
     elevation[cell] = filled[cell];
     const next = downstream[cell];

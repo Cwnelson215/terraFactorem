@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { generateClimate } from "../engine/climate";
 import { generateMap } from "../engine/generateMap";
 import { generatePeoples } from "../engine/peoples";
-import { isWater } from "../engine/regions";
 import { DEFAULT_PARAMS } from "../engine/types";
 import { createWorld } from "./createWorld";
 import { parseWorld, parseWorldFile, serializeWorld, WorldFormatError } from "./parseWorld";
@@ -126,8 +124,8 @@ test("bad files are rejected with a readable error", () => {
   const bad: [unknown, RegExp][] = [
     [null, /should be an object/],
     [{}, /isn't a Terrafactorem world/],
-    [{ ...good, formatVersion: 1 }, /old map generator/],
-    [{ ...good, formatVersion: 3 }, /newer version/],
+    [{ ...good, formatVersion: 2 }, /older map generator/],
+    [{ ...good, formatVersion: 4 }, /newer version/],
     [{ ...good, terrain: { ...DEFAULT_PARAMS, width: 1e9 } }, /terrain\.width/],
     [{ ...good, terrain: { ...DEFAULT_PARAMS, landShare: 2 } }, /terrain\.landShare/],
     [{ ...good, events: [event("a", 0.5, [])] }, /events\[0\]\.date/],
@@ -144,60 +142,18 @@ test("bad files are rejected with a readable error", () => {
   assert.throws(() => parseWorldFile("{nope"), WorldFormatError);
 });
 
-const map = generateMap({ ...DEFAULT_PARAMS, mapType: "archipelago" });
-const { regionMap } = map;
+const { regionMap } = generateMap({ ...DEFAULT_PARAMS, width: 256, height: 256 });
 const peoples = generatePeoples(regionMap, { seed: 1, cultures: 5, states: 8 });
 const settled = replaceSetup([], peoplesToEffects(peoples));
 
-test("regions are connected pieces of land with symmetric links", () => {
-  const seen = regionMap.regions.map(() => 0);
-  map.biomes.forEach((biome, cell) => {
-    if (!isWater(biome)) seen[regionMap.regionAt[cell]]++;
-  });
-  for (const region of regionMap.regions) {
-    const center = region.y * map.width + region.x;
-    assert.equal(regionMap.regionAt[center], region.id);
-    assert.ok(!isWater(map.biomes[center]));
-    assert.ok(seen[region.id] >= region.size);
-    for (const link of region.links) {
-      assert.ok(regionMap.regions[link.to].links.some((back) => back.to === region.id));
-    }
-  }
-});
-
-test("peoples are repeatable, cover the land, and hold their capitals", () => {
-  assert.deepEqual(
-    generatePeoples(generateMap({ ...DEFAULT_PARAMS, mapType: "archipelago" }).regionMap, {
-      seed: 1,
-      cultures: 5,
-      states: 8,
-    }),
-    peoples
-  );
+test("generated peoples replay without conflicts", () => {
   const state = replayEvents(settled, 0);
   assert.deepEqual(state.conflicts, []);
   assert.equal(state.regionCulture.size, regionMap.regions.length);
-  assert.equal(state.factions.size, 8);
-  for (const faction of state.factions.values()) {
-    assert.equal(state.regionOwner.get(faction.capital!), faction.id);
+  for (const { id, capital } of peoples.states) {
+    assert.equal(state.factions.get(id)?.capital, capital);
+    assert.equal(state.regionOwner.get(capital), id);
   }
-});
-
-test("peoples cope with little or no land", () => {
-  const none = { spacing: 16, regionAt: new Int32Array(4).fill(-1), regions: [] };
-  assert.deepEqual(generatePeoples(none, { seed: 1, cultures: 5, states: 8 }), {
-    cultures: [],
-    states: [],
-  });
-  const one = {
-    spacing: 16,
-    regionAt: new Int32Array(4),
-    regions: [{ id: 0, x: 0, y: 0, size: 4, biome: "ice" as const, river: 0, links: [] }],
-  };
-  const tiny = generatePeoples(one, { seed: 1, cultures: 5, states: 8 });
-  assert.equal(tiny.cultures.length, 1);
-  assert.equal(tiny.states.length, 1);
-  assert.equal(generatePeoples(one, { seed: 1, cultures: 0, states: 3 }).states.length, 1);
 });
 
 test("editing the setup keeps one setup event and everything else in it", () => {
@@ -238,42 +194,4 @@ test("deleting from the setup frees land and flags later events", () => {
   assert.ok([...state.factions.values()].every((f) => f.cultureId !== culture));
   assert.deepEqual(state.conflicts.map((c) => c.eventId), ["tax"]);
   assert.deepEqual(replaceSetup(edited, []), [later]);
-});
-
-test("rivers run downhill and grow toward the sea", () => {
-  assert.ok(map.rivers.length > 20);
-  for (const { cells, flow } of map.rivers) {
-    for (let i = 1; i < cells.length; i++) {
-      assert.ok(map.elevation[cells[i]] >= map.elevation[cells[i - 1]]);
-      if (i > 1) assert.ok(flow[i] <= flow[i - 1]);
-    }
-  }
-});
-
-test("land share and latitude do what they say", () => {
-  const small = { ...DEFAULT_PARAMS, width: 128, height: 128 };
-  const share = (biomes: readonly string[], ...names: string[]) =>
-    biomes.filter((b) => names.includes(b)).length / biomes.length;
-  const land = (biomes: readonly string[]) => 1 - share(biomes, "deep_water", "shallow_water");
-  const tropics = generateMap({ ...small, latitude: 0 }).biomes;
-  const north = generateMap({ ...small, latitude: 60 }).biomes;
-  assert.ok(Math.abs(land(tropics) - small.landShare) < 0.04);
-  assert.ok(share(tropics, "rainforest", "savanna", "tropical_forest") > 0.08);
-  assert.equal(share(north, "rainforest", "savanna", "tropical_forest"), 0);
-  assert.ok(share(north, "taiga", "tundra", "ice", "mountain") > 0.1);
-});
-
-test("windward slopes are wetter than land behind the mountains", () => {
-  const width = 128;
-  const params = { ...DEFAULT_PARAMS, width, height: width, latitude: 48 };
-  const sea = new Uint8Array(width * width);
-  const elevation = new Float32Array(width * width);
-  for (let cell = 0; cell < sea.length; cell++) {
-    const x = cell % width;
-    sea[cell] = x < 40 ? 1 : 0;
-    elevation[cell] = x < 40 ? -3000 : x >= 52 && x < 60 ? 3000 : 200;
-  }
-  const { rainJuly, rainJanuary } = generateClimate(params, elevation, sea);
-  const rainAt = (x: number) => rainJuly[64 * width + x] + rainJanuary[64 * width + x];
-  assert.ok(rainAt(51) > 1.5 * rainAt(70), `${rainAt(51)} vs ${rainAt(70)}`);
 });

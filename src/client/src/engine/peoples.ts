@@ -37,6 +37,7 @@ const LAND: Record<BiomeType, { value: number; travel: number }> = {
   deep_water: { value: 0, travel: 1 },
   shallow_water: { value: 0, travel: 1 },
   lake: { value: 0, travel: 1 },
+  wetland: { value: 12, travel: 1.2 },
   ice: { value: 0.2, travel: 6 },
   tundra: { value: 1, travel: 2.5 },
   mountain: { value: 0.5, travel: 5 },

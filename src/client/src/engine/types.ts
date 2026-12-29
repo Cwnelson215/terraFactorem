@@ -1,20 +1,33 @@
-export type BiomeType =
-  | "deep_water"
-  | "shallow_water"
-  | "lake"
-  | "ice"
-  | "tundra"
-  | "mountain"
-  | "taiga"
-  | "forest"
-  | "temperate_rainforest"
-  | "shrubland"
-  | "grassland"
-  | "steppe"
-  | "desert"
-  | "savanna"
-  | "tropical_forest"
-  | "rainforest";
+/** Water comes first, so that isWater is a quick check. */
+export const BIOMES = [
+  "deep_water",
+  "shallow_water",
+  "lake",
+  "wetland",
+  "ice",
+  "tundra",
+  "mountain",
+  "taiga",
+  "forest",
+  "temperate_rainforest",
+  "shrubland",
+  "grassland",
+  "steppe",
+  "desert",
+  "savanna",
+  "tropical_forest",
+  "rainforest",
+] as const;
+export type BiomeType = (typeof BIOMES)[number];
+
+/** Biomes are stored as their position in BIOMES: maps have a million cells. */
+export const biomeCode = Object.fromEntries(
+  BIOMES.map((biome, code) => [biome, code])
+) as Record<BiomeType, number>;
+
+export function isWater(code: number): boolean {
+  return code <= biomeCode.lake;
+}
 
 export const MAP_TYPES = ["continent", "archipelago", "pangaea"] as const;
 export type MapType = (typeof MAP_TYPES)[number];
@@ -32,6 +45,8 @@ export interface GenerationParams {
   plates: number;
   /** How worn down the land is; 1 is normal. */
   erosion: number;
+  /** Distance from the top of the map to the bottom. */
+  sizeKm: number;
   /** Degrees north of the equator at the middle of the map; negative is south. */
   latitude: number;
   /** °C warmer or colder than Earth. */
@@ -78,11 +93,13 @@ export interface RegionMap {
 }
 
 export interface MapData {
+  sizeKm: number;
   width: number;
   height: number;
   /** Meters above sea level; negative under the sea. */
   elevation: Float32Array;
-  biomes: BiomeType[];
+  /** Positions in BIOMES. */
+  biomes: Uint8Array;
   rivers: River[];
   regionMap: RegionMap;
 }
@@ -96,13 +113,14 @@ export const LAND_SHARES: Record<MapType, number> = {
 
 export const DEFAULT_PARAMS: GenerationParams = {
   seed: 42,
-  width: 512,
-  height: 512,
+  width: 1024,
+  height: 1024,
   mapType: "continent",
   landShare: LAND_SHARES.continent,
   oceanEdges: true,
   plates: 9,
   erosion: 1,
+  sizeKm: 5500,
   latitude: 40,
   temperature: 0,
   rainfall: 1,

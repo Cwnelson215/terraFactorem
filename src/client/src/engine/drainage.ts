@@ -108,7 +108,7 @@ export function accumulate(
 }
 
 /** A min-heap on flat arrays: much faster than MinHeap for whole maps. */
-class CellHeap {
+export class CellHeap {
   size = 0;
   private keys: Float32Array;
   private cells: Int32Array;
@@ -116,6 +116,11 @@ class CellHeap {
   constructor(capacity: number) {
     this.keys = new Float32Array(capacity);
     this.cells = new Int32Array(capacity);
+  }
+
+  /** The key pop() would remove. */
+  get lowest(): number {
+    return this.keys[0];
   }
 
   push(key: number, cell: number): void {

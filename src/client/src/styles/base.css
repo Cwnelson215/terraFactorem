@@ -1,0 +1,165 @@
+/* Shared structure. Each skin sets the variables below and arranges the pieces. */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body, #root { width: 100%; height: 100%; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+ul { list-style: none; }
+fieldset { border: 0; min-width: 0; }
+
+.app {
+  --control: 36px;
+  --radius: 0;
+  --muted: var(--text);
+  color: var(--text);
+  background: var(--ground);
+  accent-color: var(--text);
+  font-size: 15px;
+  line-height: 1.4;
+  height: 100%;
+  overflow: hidden;
+}
+.app :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.app :disabled { cursor: not-allowed; opacity: 0.5; }
+.app fieldset:disabled { opacity: 0.5; }
+.app fieldset:disabled :disabled { opacity: 1; }
+
+h1 { font-size: 15px; font-weight: 600; }
+h2 { font-size: 18px; font-weight: 650; line-height: 1.2; }
+.hint { color: var(--muted); font-size: 14px; }
+.error { color: var(--error); font-size: 14px; font-weight: 600; }
+
+.btn, .choice button {
+  height: var(--control);
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--button);
+  color: var(--text);
+  font-weight: 550;
+  white-space: nowrap;
+}
+.btn:hover:enabled, .choice button:hover:enabled { background: var(--hover); }
+.app .btn.primary, .app .choice button[aria-pressed="true"] {
+  background: var(--strong);
+  color: var(--on-strong);
+}
+.field {
+  height: var(--control);
+  min-width: 0;
+  width: 100%;
+  padding: 0 10px;
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius);
+  background: var(--field);
+}
+.row, .actions, .undo, .name-row { display: flex; gap: 6px; }
+.actions { flex-wrap: wrap; }
+.row > .btn { flex: 1 0 auto; }
+.choice { display: flex; }
+.choice button { flex: 1 0 auto; }
+.world-name { min-width: 0; border: 0; background: none; resize: none; }
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  text-align: left;
+}
+.item:hover:enabled { background: var(--hover); }
+.item[aria-current="true"] { background: var(--chosen); font-weight: 700; }
+.item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-count, output { font-variant-numeric: tabular-nums; }
+.swatch { flex: none; width: 14px; height: 14px; background: var(--color); }
+
+.people > header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.generate { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; }
+.count { display: flex; flex-direction: column; gap: 4px; flex: 1 1 60px; font-size: 14px; }
+.selected input[type="color"] {
+  flex: none;
+  width: var(--control);
+  height: var(--control);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: none;
+}
+.selected input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.selected input[type="color"]::-webkit-color-swatch { border: 0; border-radius: inherit; }
+.culture-row { display: flex; align-items: center; gap: 8px; }
+
+.terrain, .terrain fieldset, .terrain-basics { display: flex; flex-direction: column; gap: 14px; }
+.locked { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.locked .hint { flex: 1 1 200px; }
+.sliders { display: grid; gap: 12px 24px; }
+.slider { display: grid; grid-template-columns: 1fr auto; font-size: 14px; }
+.slider input { grid-column: 1 / -1; width: 100%; }
+.checkbox { display: flex; align-items: center; gap: 8px; }
+.checkbox input { width: 18px; height: 18px; }
+
+input[type="range"] { appearance: none; height: 22px; background: none; }
+input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: var(--track); }
+input[type="range"]::-moz-range-track { height: 2px; background: var(--track); }
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb-width, 16px);
+  height: 16px;
+  margin-top: -7px;
+  border-radius: var(--thumb-radius, 50%);
+  background: var(--thumb, var(--text));
+}
+input[type="range"]::-moz-range-thumb {
+  width: var(--thumb-width, 16px);
+  height: 16px;
+  border: 0;
+  border-radius: var(--thumb-radius, 50%);
+  background: var(--thumb, var(--text));
+}
+
+.map { position: absolute; inset: 0; overflow: hidden; }
+.map-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.map-status {
+  position: absolute;
+  top: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: var(--radius);
+  background: var(--strong);
+  color: var(--on-strong);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.dialog {
+  margin: auto;
+  width: min(860px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) * 1.5);
+  background: var(--surface);
+  color: var(--text);
+}
+.dialog::backdrop { background: rgb(0 0 0 / 0.55); }
+.dialog-body { display: flex; flex-direction: column; gap: 18px; padding: 22px; }
+.dialog-body > header { display: flex; justify-content: space-between; align-items: center; }
+.dialog h2 { font-size: 24px; }
+.skins legend { font-size: 18px; font-weight: 650; }
+.skin-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 14px; }
+.skin-option { position: relative; display: flex; flex-direction: column; cursor: pointer; }
+.skin-option input { position: absolute; opacity: 0; }
+.skin-option img { width: 100%; height: auto; margin-bottom: 8px; border-radius: var(--radius); outline: 1px solid var(--field-line); }
+.skin-option:hover img { outline: 2px solid var(--muted); }
+.skin-option:has(:checked) img { outline: 4px solid var(--text); }
+.skin-option:has(:checked) strong::after { content: " (in use)"; font-weight: 400; }
+.skin-option:has(:focus-visible) img { outline-offset: 3px; }
+.saved-worlds { display: flex; flex-direction: column; gap: 6px; }
+.saved-worlds li { display: flex; gap: 8px; align-items: center; }
+
+@media (max-width: 900px) {
+  .app { height: auto; min-height: 100%; overflow: visible; }
+}

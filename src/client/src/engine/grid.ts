@@ -98,3 +98,25 @@ export function eachGroup(
     visit(cells, touchesEdge);
   }
 }
+
+/** Read between cells. Positions past the edge give the edge. */
+export function interpolate(
+  data: Float32Array,
+  width: number,
+  height: number,
+  x: number,
+  y: number
+): number {
+  const cx = clamp(x, 0, width - 1);
+  const cy = clamp(y, 0, height - 1);
+  const x0 = Math.floor(cx);
+  const y0 = Math.floor(cy);
+  const x1 = Math.min(width - 1, x0 + 1);
+  const y1 = Math.min(height - 1, y0 + 1);
+  const tx = cx - x0;
+  const ty = cy - y0;
+  return (
+    (data[y0 * width + x0] * (1 - tx) + data[y0 * width + x1] * tx) * (1 - ty) +
+    (data[y1 * width + x0] * (1 - tx) + data[y1 * width + x1] * tx) * ty
+  );
+}

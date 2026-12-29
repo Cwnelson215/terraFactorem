@@ -1,14 +1,18 @@
 import type { GenerationParams } from "./types";
 
-/** The map covers this much latitude from top to bottom: about 5,500 km. */
-export const LATITUDE_SPAN = 50;
 const KM_PER_DEGREE = 111;
 
 export function cellKm(params: GenerationParams): number {
-  return (LATITUDE_SPAN * KM_PER_DEGREE) / params.height;
+  return params.sizeKm / params.height;
 }
 
 /** Degrees north; negative is south. */
 export function latitudeAt(params: GenerationParams, y: number): number {
-  return params.latitude + LATITUDE_SPAN * (0.5 - (y + 0.5) / params.height);
+  const kmNorth = params.sizeKm * (0.5 - (y + 0.5) / params.height);
+  return params.latitude + kmNorth / KM_PER_DEGREE;
+}
+
+/** Warmth from the sun alone at sea level, in °C. */
+export function sunTemperature(params: GenerationParams, latitude: number): number {
+  return 27 - 0.0078 * latitude ** 2 + params.temperature;
 }
