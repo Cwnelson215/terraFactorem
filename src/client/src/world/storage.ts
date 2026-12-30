@@ -25,13 +25,18 @@ export async function listWorlds(): Promise<WorldSummary[]> {
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export async function loadWorld(id: string): Promise<World | null> {
-  const data = await run<unknown>("readonly", (store) => store.get(id));
-  return data === undefined ? null : parseWorld(data);
+/** Also returns the `accountVersions` it was saved with. */
+export async function loadWorld(
+  id: string
+): Promise<{ world: World; accountVersions: string[] } | null> {
+  const data = await run<any>("readonly", (store) => store.get(id));
+  if (data === undefined) return null;
+  return { world: parseWorld(data), accountVersions: data.accountVersions ?? [] };
 }
 
-export async function saveWorld(world: World): Promise<void> {
-  await run("readwrite", (store) => store.put(world));
+/** `accountVersions` are the versions in the user's account that this one builds on. */
+export async function saveWorld(world: World, accountVersions: string[]): Promise<void> {
+  await run("readwrite", (store) => store.put({ ...world, accountVersions }));
 }
 
 export async function deleteWorld(id: string): Promise<void> {

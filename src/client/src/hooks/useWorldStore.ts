@@ -88,21 +88,25 @@ export const useWorldStore = create<WorldStore>((set, get) => {
   }
 
   /**
-   * Versions of the open world sent to the account without a reply that they were
-   * saved. Any of them may be the stored one, so the next save can replace them all.
+   * Versions the account may hold that the open world builds on, so saving can replace
+   * them: the last one known to be there, and any sent since without a reply. Kept when
+   * saving to the browser, for when the user signs in again.
    */
-  let unconfirmed: string[] = [];
+  let accountVersions: string[] = [];
 
-  async function store(world: World, replaces: string[]): Promise<Place> {
+  async function store(world: World, buildsOn: string[]): Promise<Place> {
     const place = savingPlace();
-    if (place === "account") await cloud.saveWorld(world, replaces);
-    else await storage.saveWorld(world);
+    await (place === "account" ? cloud : storage).saveWorld(world, buildsOn);
     return place;
   }
 
-  function show(world: World, stored: Place | null) {
+  function show(
+    world: World,
+    stored: Place | null,
+    versions = stored === "account" ? [world.updatedAt] : []
+  ) {
     lastGroup = undefined;
-    unconfirmed = [];
+    accountVersions = versions;
     set({ world, baseline: world, stored, past: [], future: [] });
     useMapStore.getState().setParams(world.terrain);
   }
@@ -175,11 +179,10 @@ export const useWorldStore = create<WorldStore>((set, get) => {
           name: get().world.name.trim() || "Untitled world",
           updatedAt: new Date().toISOString(),
         };
-        const { stored, baseline } = get();
-        const replaces = stored === "account" ? [baseline.updatedAt, ...unconfirmed] : unconfirmed;
-        if (savingPlace() === "account") unconfirmed = [...unconfirmed, world.updatedAt];
-        const place = await store(world, replaces);
-        if (place === "account") unconfirmed = [];
+        const buildsOn = accountVersions;
+        if (savingPlace() === "account") accountVersions = [...buildsOn, world.updatedAt];
+        const place = await store(world, buildsOn);
+        if (place === "account") accountVersions = [world.updatedAt];
         // Keep any map edits made while the save was running.
         set((state) => ({
           world: {
@@ -196,12 +199,16 @@ export const useWorldStore = create<WorldStore>((set, get) => {
 
     open: ({ id, place }) =>
       attempt(async () => {
-        const world = await (place === "account" ? cloud : storage).loadWorld(id);
-        if (!world) {
+        if (place === "account") {
+          show(await cloud.loadWorld(id), place);
+          return;
+        }
+        const saved = await storage.loadWorld(id);
+        if (!saved) {
           await loadList();
           throw new Error("That world is no longer saved in this browser");
         }
-        show(world, place);
+        show(saved.world, place, saved.accountVersions);
       }),
 
     remove: ({ id, place }) =>
