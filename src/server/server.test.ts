@@ -291,6 +291,27 @@ test("a reset link works once and signs out every device", async () => {
   assert.equal((await login("reset@example.com", password)).status, 200);
 });
 
+test("made-up reset requests and links don't use up everyone's limits", async () => {
+  await signUp("bystander@example.com");
+  for (let i = 0; i < 31; i++) {
+    const email = `made-up-${i}@example.com`;
+    assert.equal((await browser().send("POST", "/password-reset", { email })).status, 200);
+  }
+  await browser().send("POST", "/password-reset", { email: "bystander@example.com" });
+  const sent = () => emails.some((e) => e.to === "bystander@example.com");
+  for (let i = 0; i < 50 && !sent(); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(sent());
+
+  for (let i = 0; i < 601; i += 50) {
+    await Promise.all(
+      Array.from({ length: 50 }, () =>
+        browser().send("POST", "/password-reset/confirm", { token: "guess", password: PASSWORD })
+      )
+    );
+  }
+  assert.equal((await login("bystander@example.com", PASSWORD)).status, 200);
+});
+
 test("deleting an account removes its worlds", async () => {
   const user = await signUp("gone@example.com");
   const world = createWorld(DEFAULT_PARAMS);

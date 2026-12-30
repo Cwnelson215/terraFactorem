@@ -209,6 +209,11 @@ Two features stay off, without failing the deploy, until they're set up:
 
 After adding either by hand, restart the deployment; it reads them only at startup.
 
+**Known gap:** the proxies don't pass on visitors' real addresses, so the sign-up and sign-in
+limits in `accounts.ts` are shared by the whole site, and one visitor can use them up. The fix
+belongs in the cluster's Traefik setup. The app already reads the address Traefik reports; check
+`trust proxy` in `app.ts` if there is another proxy in front of it.
+
 The container listens on `PORT` (default 3000) and returns 200 from `GET /health`.
 
 The old AWS setup is gone, so these are dead leftovers; don't run or extend them:

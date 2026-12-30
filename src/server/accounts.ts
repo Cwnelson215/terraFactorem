@@ -23,7 +23,7 @@ export function accountRoutes(
   const signups = limiter(60, HOUR);
   const logins = limiter(600, 15 * MINUTE);
   const guesses = limiter(10, 15 * MINUTE);
-  const resets = limiter(30, HOUR);
+  const resetEmails = limiter(30, HOUR); // for the whole site
   const resetsPerAccount = limiter(3, HOUR);
 
   /**
@@ -99,19 +99,21 @@ export function accountRoutes(
     handler(async (req, res) => {
       if (!sendEmail) throw new HttpError(503, "Password reset emails aren't set up yet");
       const email = parseEmail(req.body?.email);
-      resets.hit(req.ip ?? "");
       resetsPerAccount.hit(email);
       // Answer first: neither the reply nor its timing says whether the account exists
       res.json({});
       try {
-        const token = newToken();
-        const { rows } = await db.query(
-          `INSERT INTO password_resets (token_hash, user_id, expires_at)
-           SELECT $1, id, now() + interval '1 hour' FROM users WHERE email = $2
-           RETURNING user_id`,
-          [hashToken(token), email]
-        );
+        const { rows } = await db.query(`SELECT id FROM users WHERE email = $1`, [email]);
         if (!rows[0]) return;
+        // Only emails really sent count, so made-up addresses can't use up the limit.
+        // Going over is only logged: telling the visitor would show the account exists.
+        resetEmails.hit("all");
+        const token = newToken();
+        await db.query(
+          `INSERT INTO password_resets (token_hash, user_id, expires_at)
+           VALUES ($1, $2, now() + interval '1 hour')`,
+          [hashToken(token), rows[0].id]
+        );
         // After "#", so the token stays out of server logs
         await sendEmail(
           email,
@@ -130,12 +132,14 @@ export function accountRoutes(
     handler(async (req, res) => {
       const expired = new HttpError(400, "This reset link has expired. Ask for a new one");
       const hash = hashToken(text(req.body?.token));
-      logins.hit(req.ip ?? "");
       const find = `SELECT u.id, u.email FROM password_resets r JOIN users u ON u.id = r.user_id
                     WHERE r.token_hash = $1 AND r.expires_at > now()`;
       const user = (await db.query(find, [hash])).rows[0];
       if (!user) throw expired;
-      const passwordHash = await hashPassword(parseNewPassword(req.body?.password, user.email));
+      const password = parseNewPassword(req.body?.password, user.email);
+      // Links can't be guessed, so only the slow hashing needs a limit, for each link
+      guesses.hit(`reset ${hash}`);
+      const passwordHash = await hashPassword(password);
       await db.transaction(async (tx) => {
         const used = await tx.query(
           `DELETE FROM password_resets WHERE token_hash = $1 RETURNING user_id`,
