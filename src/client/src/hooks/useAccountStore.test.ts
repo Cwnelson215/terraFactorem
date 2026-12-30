@@ -36,3 +36,37 @@ test("a session that has ended shows as signed out, and a wrong password doesn't
   assert.deepEqual(store().user, user);
   assert.equal(store().expired, false);
 });
+
+test("the login page comes first, and a guest never counts as signed in", async (t) => {
+  Object.assign(globalThis, { window: { location: { hash: "" } } });
+  const { needsLogin, useAccountStore } = await import("./useAccountStore");
+  const store = useAccountStore.getState;
+  const user = { email: "a@example.com", displayName: "Ana", createdAt: "" };
+  let session: object = { accounts: true, passwordReset: false, user: null };
+  t.mock.method(globalThis, "fetch", async (url: string) =>
+    Response.json(url === "/api/session" ? session : {})
+  );
+  useAccountStore.setState({ session: "checking", user: null, guest: false, expired: false });
+
+  await store().load();
+  assert.equal(needsLogin(store()), true);
+
+  store().continueAsGuest();
+  assert.equal(needsLogin(store()), false);
+
+  session = { ...session, user }; // signed in from another tab
+  await store().load();
+  assert.equal(store().user, null);
+
+  await store().send("POST", "/login", {});
+  assert.deepEqual(store().user, user);
+  assert.equal(store().guest, false);
+
+  session = { ...session, user: null };
+  await store().send("POST", "/logout");
+  assert.equal(needsLogin(store()), true);
+
+  session = { ...session, accounts: false };
+  await store().load();
+  assert.equal(needsLogin(store()), false);
+});

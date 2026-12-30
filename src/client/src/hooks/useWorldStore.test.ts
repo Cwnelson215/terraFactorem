@@ -183,3 +183,15 @@ function fakeIndexedDB() {
   };
   return { open: () => later({ result: db }, "onsuccess") };
 }
+
+test("a guest's saves and imports never reach the server", async () => {
+  const [{ useAccountStore }] = await stores;
+  useAccountStore.getState().continueAsGuest();
+  account.clear();
+  assert.equal(await save("Guest world"), null);
+  assert.equal((await worldStore()).stored, "browser");
+  const file = new File([JSON.stringify((await worldStore()).world)], "world.json");
+  await (await worldStore()).importFile(file);
+  assert.equal((await worldStore()).stored, "browser");
+  assert.equal(account.size, 0);
+});

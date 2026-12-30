@@ -62,6 +62,7 @@
   main > .choice button { border-color: #ffffff; background: var(--ink); color: #ffffff; }
   main > .choice button:hover:enabled { background: #3a68e2; }
   main > .choice button[aria-pressed="true"] { background: #ffffff; color: var(--ink); }
+  .dialog, .login-card { --error: var(--ink); } /* white elsewhere, on blue */
   .map-status { background: #ffffff; color: var(--ink); font-weight: 650; }
 
   .strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; padding: 12px 28px; background: #ffffff; }
