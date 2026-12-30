@@ -105,8 +105,9 @@ Keep `engine/` free of React, and use seeded randomness (`alea`) there, never `M
 - **Consider a free tier** alongside any paid pricing
 - **An ordered event log is the source of truth.** Factions are never stored; they're derived by
   replaying events. Each event records its causes, which is what answers "why is this here?"
-- **Accounts are optional.** Signed-in users save worlds to their account; everyone else saves in
-  the browser (IndexedDB). JSON export/import works for both.
+- **The login page comes first, and accounts are optional.** Signed-in users save worlds to their
+  account. Guests never save to the server, only in the browser (IndexedDB). The page is skipped
+  when the server has no accounts; see `needsLogin()` in `useAccountStore.ts`. JSON export/import works for both.
 
 - **Use this app's own terrain as the base**, adding only what history needs. Importing Azgaar
   maps could come later as an option.

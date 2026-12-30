@@ -18,7 +18,9 @@ result. The living history features are planned, not built.
 - A random seed button
 - Generated cultures and states with their own names, borders, and capitals
 - Editing for all of them: paint borders, rename, recolor, move capitals, add, delete, and undo
-- Named worlds saved in your browser, with export and import as a file
+- A login page first, where you can sign in, create an account, or continue as a guest
+- Named worlds, saved to your account or, for guests, only in your browser, with export and import
+  as a file
 - A 2D view with pan and zoom (the 3D button is only a placeholder)
 - Four skins, chosen in Settings, that change the layout and how the map is drawn: Open relief
   (the default), Survey sheet, One-ink module, and Gazetteer

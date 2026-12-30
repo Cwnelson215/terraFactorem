@@ -4,6 +4,7 @@ import AccountForm, { Field, NewPassword } from "./AccountForm";
 
 export default function Profile({ user, onClose }: { user: User; onClose: () => void }) {
   const send = useAccountStore((s) => s.send);
+  const continueAsGuest = useAccountStore((s) => s.continueAsGuest);
   const stored = useWorldStore((s) => s.stored);
   const leaveAccount = useWorldStore((s) => s.leaveAccount);
   const unsaved = useHasUnsavedChanges();
@@ -91,6 +92,7 @@ export default function Profile({ user, onClose }: { user: User; onClose: () => 
             if (!window.confirm("Delete your account and every world saved in it?")) return;
             await send("POST", "/profile/delete", values);
             leaveAccount(true);
+            continueAsGuest(); // the open world stays, so it can still be exported
             onClose();
           }}
         >
