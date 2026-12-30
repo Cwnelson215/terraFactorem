@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { currentWorld, useHasUnsavedChanges, useWorldStore } from "../../hooks/useWorldStore";
 import { serializeWorld } from "../../world/parseWorld";
+import AccountButton from "../account/AccountButton";
 import SettingsButton from "../settings/SettingsButton";
 import OpenWorldDialog from "./OpenWorldDialog";
 
@@ -52,7 +53,13 @@ export function SaveStatus() {
   }
   return (
     <span role="status" className="hint">
-      {!stored ? "Not saved yet" : unsaved ? "Unsaved changes" : "Saved in this browser"}
+      {!stored
+        ? "Not saved yet"
+        : unsaved
+          ? "Unsaved changes"
+          : stored === "account"
+            ? "Saved to your account"
+            : "Saved in this browser"}
     </span>
   );
 }
@@ -96,6 +103,7 @@ export function WorldActions() {
         Export
       </button>
       <SettingsButton />
+      <AccountButton />
       <input
         ref={fileInput}
         type="file"

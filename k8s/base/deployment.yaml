@@ -29,14 +29,57 @@ spec:
           env:
             - name: PORT
               value: "3000"
-          # Maps are generated in the browser; this only serves static files.
+            # For links in password reset emails
+            - name: APP_URL
+              value: "https://terrafactorem.cwnel.com"
+            # Optional: without db-creds the app runs with accounts turned off
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: db-creds
+                  key: host
+                  optional: true
+            - name: DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: db-creds
+                  key: port
+                  optional: true
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: db-creds
+                  key: database
+                  optional: true
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: db-creds
+                  key: username
+                  optional: true
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-creds
+                  key: password
+                  optional: true
+            # The in-cluster Postgres serves a self-signed certificate
+            - name: DB_SSL_REJECT_UNAUTHORIZED
+              value: "false"
+          # RESEND_API_KEY and EMAIL_FROM, set by the deploy workflow
+          envFrom:
+            - secretRef:
+                name: app-secrets
+                optional: true
+          # Maps are generated in the browser. Memory is for hashing passwords (32 MB
+          # each, two at a time) and reading saved worlds.
           resources:
             requests:
-              memory: "64Mi"
+              memory: "128Mi"
               cpu: "25m"
             limits:
-              memory: "256Mi"
-              cpu: "500m"
+              memory: "512Mi"
+              cpu: "1000m"
           livenessProbe:
             httpGet:
               path: /health
