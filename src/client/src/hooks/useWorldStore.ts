@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { DEFAULT_PARAMS } from "../engine/types";
-import { ApiError } from "../account/api";
 import * as cloud from "../account/cloudWorlds";
 import { createWorld } from "../world/createWorld";
 import { parseWorldFile } from "../world/parseWorld";
@@ -66,9 +65,7 @@ export const useWorldStore = create<WorldStore>((set, get) => {
     try {
       await action();
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        useAccountStore.setState({ user: null });
-      }
+      useAccountStore.getState().noticeSignedOut(error);
       set({ error: error instanceof Error ? error.message : String(error) });
     } finally {
       set({ busy: false });

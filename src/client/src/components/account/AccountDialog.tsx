@@ -14,7 +14,7 @@ const TITLES: Record<Page, string> = {
 };
 
 export default function AccountDialog({ onClose }: { onClose: () => void }) {
-  const { user, passwordReset, resetToken, send } = useAccountStore();
+  const { user, expired, passwordReset, resetToken, send } = useAccountStore();
   const [page, setPage] = useState<Page>(resetToken ? "reset" : "sign-in");
 
   if (user && page !== "reset") {
@@ -36,9 +36,16 @@ export default function AccountDialog({ onClose }: { onClose: () => void }) {
     <Dialog title={TITLES[page]} onClose={onClose}>
       {page === "sign-in" && (
         <>
-          <p className="hint">
-            With an account, your worlds are saved online and you can open them on any device.
-          </p>
+          {expired ? (
+            <p role="alert">
+              You've been signed out. Sign in again to continue. The world you have open is still
+              here, with any unsaved changes.
+            </p>
+          ) : (
+            <p className="hint">
+              With an account, your worlds are saved online and you can open them on any device.
+            </p>
+          )}
           <AccountForm
             key={page}
             submit="Sign in"
