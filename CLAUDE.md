@@ -194,8 +194,3 @@ The container listens on `PORT` (default 3000) and returns 200 from `GET /health
 The old AWS setup is gone, so these are dead leftovers; don't run or extend them:
 `index.ts` (root), `Pulumi.yaml`, `Pulumi.dev.yaml`, `.github/workflows/deploy.yml.txt`, and the
 root `preview`, `up`, and `destroy` scripts.
-
-## Known Cleanup
-
-- `src/node_modules` and `src/dist` are committed to git (about 12,500 files). `.gitignore` only
-  covers the root `node_modules`. Ask before removing them from tracking.

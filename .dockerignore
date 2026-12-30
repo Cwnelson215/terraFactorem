@@ -1,4 +1,4 @@
-# Only src/ is needed. The committed src/node_modules and src/dist must stay out,
+# Only src/ is needed. Local src/node_modules and src/dist must stay out,
 # or they would overwrite what the image installs and builds.
 *
 !src
