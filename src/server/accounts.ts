@@ -26,19 +26,33 @@ export function accountRoutes(
   const resets = limiter(30, HOUR);
   const resetsPerAccount = limiter(3, HOUR);
 
-  /** Check a password, allowing few wrong guesses per account. Returns the user's id. */
-  async function verify(email: string, password: string, wrong: HttpError): Promise<string> {
-    guesses.hit(email);
+  /**
+   * Check a password, allowing few wrong guesses. Returns the user's id. `guesser` is
+   * who the guesses count against: strangers share one count per account, separate
+   * from its owner's, so they can't use it up to lock the owner out.
+   */
+  async function verify(
+    guesser: string,
+    email: string,
+    password: string,
+    wrong: HttpError
+  ): Promise<string> {
+    guesses.hit(guesser);
     const { rows } = await db.query(`SELECT id, password_hash FROM users WHERE email = $1`, [
       email,
     ]);
     if (!(await checkPassword(password, rows[0]?.password_hash))) throw wrong;
-    guesses.reset(email);
+    guesses.reset(guesser);
     return rows[0].id;
   }
 
   const confirm = (user: User, password: unknown) =>
-    verify(user.email, text(password), new HttpError(403, "That isn't your current password"));
+    verify(
+      `user ${user.id}`,
+      user.email,
+      text(password),
+      new HttpError(403, "That isn't your current password")
+    );
 
   router.post(
     "/signup",
@@ -62,9 +76,11 @@ export function accountRoutes(
     "/login",
     handler(async (req, res) => {
       const wrong = new HttpError(401, "Wrong email or password");
-      logins.hit(req.ip ?? "");
       const email = text(req.body?.email).trim().toLowerCase().slice(0, 254);
-      const id = await verify(email, text(req.body?.password), wrong);
+      const device = await sessions.knownDevice(req, email);
+      if (!device) logins.hit(req.ip ?? "");
+      const guesser = device ? `device ${device}` : `email ${email}`;
+      const id = await verify(guesser, email, text(req.body?.password), wrong);
       await sessions.start(req, res, id);
       res.json({});
     })
@@ -133,7 +149,7 @@ export function accountRoutes(
         await tx.query(`DELETE FROM password_resets WHERE user_id = $1`, [user.id]);
         await tx.query(`DELETE FROM sessions WHERE user_id = $1`, [user.id]);
       });
-      guesses.reset(user.email);
+      guesses.reset(`email ${user.email}`);
       await sessions.start(req, res, user.id);
       res.json({});
     })

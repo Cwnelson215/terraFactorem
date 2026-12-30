@@ -33,21 +33,25 @@ before(async () => {
 });
 after(() => close());
 
-/** One browser: keeps its cookie between requests. */
+/** One browser: keeps its cookies between requests. */
 function browser() {
-  let cookie = "";
+  const jar = new Map<string, string>();
+  const cookies = () => [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
   return {
     get cookie() {
-      return cookie;
+      return cookies();
     },
     async send(method: string, path: string, body?: unknown, headers = {}) {
       const response = await fetch(`${url}/api${path}`, {
         method,
-        headers: { "Content-Type": "application/json", Origin: url, Cookie: cookie, ...headers },
+        headers: { "Content-Type": "application/json", Origin: url, Cookie: cookies(), ...headers },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-      const set = response.headers.get("set-cookie");
-      if (set) cookie = set.split(";")[0];
+      for (const set of response.headers.getSetCookie()) {
+        const [name, value] = set.split(";")[0].split("=");
+        if (value) jar.set(name, value);
+        else jar.delete(name);
+      }
       return { status: response.status, headers: response.headers, body: await response.json() };
     },
   };
@@ -126,6 +130,29 @@ test("login doesn't say whether an account exists, and limits guesses", async ()
   assert.equal((await login("guess@example.com", PASSWORD)).status, 429);
 });
 
+test("a stranger's wrong guesses don't lock out the owner", async () => {
+  const email = "owner-locked@example.com";
+  const owner = await signUp(email);
+  const signedOut = browser();
+  await signedOut.send("POST", "/login", { email, password: PASSWORD });
+  await signedOut.send("POST", "/logout");
+  const stranger = await signUp("stranger@example.com"); // a known device, but not for this account
+  const guess = (who: ReturnType<typeof browser>, password: string) =>
+    who.send("POST", "/login", { email, password });
+  await Promise.all(Array.from({ length: 10 }, () => guess(stranger, "wrong")));
+  assert.equal((await guess(stranger, PASSWORD)).status, 429);
+
+  const password = "a different passphrase";
+  assert.equal((await guess(signedOut, PASSWORD)).status, 200);
+  const change = { password: PASSWORD, newPassword: password };
+  assert.equal((await owner.send("POST", "/profile/password", change)).status, 200);
+  assert.equal((await guess(stranger, password)).status, 429);
+
+  // A known browser gets few guesses too
+  await Promise.all(Array.from({ length: 10 }, () => guess(signedOut, "wrong")));
+  assert.equal((await guess(signedOut, password)).status, 429);
+});
+
 test("changes sent by other sites are refused", async () => {
   const user = await signUp("csrf@example.com");
   for (const headers of [
@@ -152,18 +179,22 @@ test("worlds can be saved, listed, opened, and deleted", async () => {
   const user = await signUp("worlds@example.com");
   const world = createWorld(DEFAULT_PARAMS, "Aldermoor");
   const path = `/worlds/${world.id}`;
-  assert.equal((await user.send("PUT", path, { world, replaces: null })).status, 200);
+  assert.equal((await user.send("PUT", path, { world, replaces: [] })).status, 200);
   assert.deepEqual((await user.send("GET", path)).body, world);
   assert.deepEqual((await user.send("GET", "/worlds")).body, [
     { id: world.id, name: "Aldermoor", updatedAt: world.updatedAt },
   ]);
 
   const newer = { ...world, name: "Newer", updatedAt: "2030-01-01T00:00:00.000Z" };
-  assert.equal((await user.send("PUT", path, { world: newer, replaces: null })).status, 409);
-  const replaces = world.updatedAt;
+  assert.equal((await user.send("PUT", path, { world: newer, replaces: [] })).status, 409);
+  const replaces = [world.updatedAt];
   assert.equal((await user.send("PUT", path, { world: newer, replaces })).status, 200);
   assert.equal((await user.send("PUT", path, { world, replaces })).status, 409);
   assert.equal((await user.send("GET", path)).body.name, "Newer");
+  // A browser unsure which of its saves was stored lists them all
+  const unsure = [world.updatedAt, newer.updatedAt];
+  const newest = { ...newer, updatedAt: "2030-01-02T00:00:00.000Z" };
+  assert.equal((await user.send("PUT", path, { world: newest, replaces: unsure })).status, 200);
 
   await user.send("DELETE", path);
   assert.equal((await user.send("GET", path)).status, 404);
@@ -174,13 +205,13 @@ test("nobody can reach another account's worlds", async () => {
   const other = await signUp("other@example.com");
   const world = createWorld(DEFAULT_PARAMS, "Private");
   const path = `/worlds/${world.id}`;
-  await owner.send("PUT", path, { world, replaces: null });
+  await owner.send("PUT", path, { world, replaces: [] });
 
   assert.equal((await other.send("GET", path)).status, 404);
   assert.deepEqual((await other.send("GET", "/worlds")).body, []);
   await other.send("DELETE", path);
   const theirs = { ...world, name: "Taken over" };
-  await other.send("PUT", path, { world: theirs, replaces: world.updatedAt });
+  await other.send("PUT", path, { world: theirs, replaces: [world.updatedAt] });
   assert.equal((await owner.send("GET", path)).body.name, "Private");
 
   for (const [method, p] of [["GET", "/worlds"], ["GET", path], ["PUT", path], ["DELETE", path]]) {
@@ -209,7 +240,7 @@ test("an account's storage is limited, even with saves at the same time", async 
   const results = await Promise.all(
     [1, 2, 3].map(() => {
       const world = createWorld(DEFAULT_PARAMS);
-      return user.send("PUT", `/worlds/${world.id}`, { world, replaces: null });
+      return user.send("PUT", `/worlds/${world.id}`, { world, replaces: [] });
     })
   );
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 413, 413]);
@@ -263,7 +294,7 @@ test("a reset link works once and signs out every device", async () => {
 test("deleting an account removes its worlds", async () => {
   const user = await signUp("gone@example.com");
   const world = createWorld(DEFAULT_PARAMS);
-  await user.send("PUT", `/worlds/${world.id}`, { world, replaces: null });
+  await user.send("PUT", `/worlds/${world.id}`, { world, replaces: [] });
   assert.equal((await user.send("POST", "/profile/delete", { password: "wrong" })).status, 403);
   assert.equal((await user.send("POST", "/profile/delete", { password: PASSWORD })).status, 200);
   const { rows } = await db.query(`SELECT 1 FROM worlds WHERE id = $1`, [world.id]);

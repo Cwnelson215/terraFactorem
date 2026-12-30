@@ -15,8 +15,8 @@ export async function loadWorld(id: string): Promise<World> {
   return parseWorld(await api<unknown>("GET", `/worlds/${id}`));
 }
 
-/** `replaces` is the saved version being updated; the server refuses if it's outdated. */
-export async function saveWorld(world: World, replaces: string | null): Promise<void> {
+/** `replaces` lists the versions this one builds on; the server refuses if it has another. */
+export async function saveWorld(world: World, replaces: string[]): Promise<void> {
   await api("PUT", `/worlds/${world.id}`, { world, replaces });
 }
 

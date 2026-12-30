@@ -87,7 +87,13 @@ export const useWorldStore = create<WorldStore>((set, get) => {
     set({ savedWorlds: [...inAccount, ...inBrowser] });
   }
 
-  async function store(world: World, replaces: string | null): Promise<Place> {
+  /**
+   * Versions of the open world sent to the account without a reply that they were
+   * saved. Any of them may be the stored one, so the next save can replace them all.
+   */
+  let unconfirmed: string[] = [];
+
+  async function store(world: World, replaces: string[]): Promise<Place> {
     const place = savingPlace();
     if (place === "account") await cloud.saveWorld(world, replaces);
     else await storage.saveWorld(world);
@@ -96,6 +102,7 @@ export const useWorldStore = create<WorldStore>((set, get) => {
 
   function show(world: World, stored: Place | null) {
     lastGroup = undefined;
+    unconfirmed = [];
     set({ world, baseline: world, stored, past: [], future: [] });
     useMapStore.getState().setParams(world.terrain);
   }
@@ -169,7 +176,10 @@ export const useWorldStore = create<WorldStore>((set, get) => {
           updatedAt: new Date().toISOString(),
         };
         const { stored, baseline } = get();
-        const place = await store(world, stored === "account" ? baseline.updatedAt : null);
+        const replaces = stored === "account" ? [baseline.updatedAt, ...unconfirmed] : unconfirmed;
+        if (savingPlace() === "account") unconfirmed = [...unconfirmed, world.updatedAt];
+        const place = await store(world, replaces);
+        if (place === "account") unconfirmed = [];
         // Keep any map edits made while the save was running.
         set((state) => ({
           world: {
@@ -206,7 +216,7 @@ export const useWorldStore = create<WorldStore>((set, get) => {
       attempt(async () => {
         // A new id, so importing an old backup can't replace a saved world.
         const world = { ...parseWorldFile(await file.text()), id: crypto.randomUUID() };
-        show(world, await store(world, null));
+        show(world, await store(world, []));
         await loadList();
       }),
 

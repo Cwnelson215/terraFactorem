@@ -42,8 +42,9 @@ export function worldRoutes(db: Db, sessions: Sessions): Router {
     })
   );
 
-  // `replaces` is the version the user started from, so a save from another
-  // device is never silently overwritten.
+  // `replaces` lists the versions this save builds on, so a save from another
+  // device is never silently overwritten. There can be several, because a browser
+  // that never got an answer can't know whether its last save was stored.
   router.put(
     "/:id",
     (_req, res, next) => {
@@ -58,6 +59,7 @@ export function worldRoutes(db: Db, sessions: Sessions): Router {
         throw new HttpError(400, "That world doesn't match its address");
       }
       const data = JSON.stringify(world);
+      const replaces: unknown[] = Array.isArray(req.body.replaces) ? req.body.replaces : [];
       const name = world.name.replace(/\p{C}/gu, "").slice(0, 200);
 
       await db.transaction(async (tx) => {
@@ -67,7 +69,7 @@ export function worldRoutes(db: Db, sessions: Sessions): Router {
           `SELECT updated_at FROM worlds WHERE user_id = $1 AND id = $2`,
           [userId, world.id]
         );
-        if (rows[0] && rows[0].updated_at !== isoDate(req.body.replaces)) {
+        if (rows[0] && !replaces.some((version) => isoDate(version) === rows[0].updated_at)) {
           throw new HttpError(
             409,
             "This world was changed somewhere else since you opened it. Export your copy to keep it, then open the newer one"

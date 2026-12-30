@@ -11,7 +11,8 @@ whose history can be simulated, explored, and edited, and which keeps changing b
 **Status (2026-12-29):** the map generator works, and worlds can be saved in the browser and
 exported/imported as JSON. Cultures and states can be generated and edited (borders, names,
 colors, capitals, add/delete, undo). There is no timeline, and nothing in the UI creates later
-events, moves, or rumors yet. There is no server storage. It deploys to k3s; see Hosting.
+events, moves, or rumors yet. Accounts are optional: signed-in users save
+worlds to the server instead of the browser. It deploys to k3s; see Hosting.
 
 It's a passion and portfolio project first, with possible income second. `README.md` has the
 feature list, roadmap, and pricing ideas. Update this file as decisions are made.
@@ -30,13 +31,22 @@ npm start         # serves the build on :3000
 Check changes (there is no linter yet):
 
 ```bash
-npm run typecheck  # client only
-npm test           # engine and world modules, using Node's test runner through tsx
+npm run typecheck  # client and server
+npm test           # engine, world, and server, using Node's test runner through tsx
 ```
 
 ## Architecture Today
 
-- `src/index.ts`: Express server. `GET /health` returns 200; everything else serves the client.
+- `src/index.ts`: starts the Express server. `GET /health` returns 200, `/api` is accounts and
+  saved worlds, and everything else serves the client
+- `src/server/`: accounts and saved worlds, on Postgres. With no database, accounts are off and
+  the rest still works. `npm run dev` uses a local database in `src/.dev-data`
+  - `app.ts`: routes and security headers; `db.ts`: connection and tables, created at startup
+  - `accounts.ts`, `sessions.ts`, `passwords.ts`, `limits.ts`: sign-in, cookies, hashing, rate limits
+  - `worlds.ts`: saved worlds; refuses a save that would overwrite another device's
+  - `email.ts`: password reset emails through Resend
+- `src/client/src/account/`, `hooks/useAccountStore.ts`, `components/account/`: the client side of
+  accounts
 - `src/client/src/engine/`: map generation in plain TypeScript, with no React
   - `generateMap.ts`: the entry point, running the steps below in order; `mapWorker.ts` runs it in
     a web worker because it takes about 4 seconds
@@ -65,7 +75,7 @@ npm test           # engine and world modules, using Node's test runner through 
 - `src/client/src/hooks/useMapStore.ts`: Zustand store for settings, map data, and view mode
 - `src/client/src/hooks/useMapGeneration.ts`: regenerates 300 ms after a setting changes
 - `src/client/src/skins.ts`, `hooks/useSettingsStore.ts`: the skins, and the chosen one (kept in
-  localStorage, since there are no accounts). Open relief is the default
+  localStorage, not in the account). Open relief is the default
 - `src/client/src/components/layouts/`: one layout per skin, each arranging the same shared
   controls. Put new controls in shared components, then place them in all four layouts
 - `src/client/src/styles/`: `base.css` for shared structure, plus one file per skin, scoped by
@@ -95,8 +105,8 @@ Keep `engine/` free of React, and use seeded randomness (`alea`) there, never `M
 - **Consider a free tier** alongside any paid pricing
 - **An ordered event log is the source of truth.** Factions are never stored; they're derived by
   replaying events. Each event records its causes, which is what answers "why is this here?"
-- **Worlds are saved in the browser** (IndexedDB) with JSON export/import. No accounts or
-  server for now.
+- **Accounts are optional.** Signed-in users save worlds to their account; everyone else saves in
+  the browser (IndexedDB). JSON export/import works for both.
 
 - **Use this app's own terrain as the base**, adding only what history needs. Importing Azgaar
   maps could come later as an option.
@@ -153,7 +163,7 @@ and players must never see hidden events.
 - Do game masters want simulated history, between-session changes, or both?
 - How do they track world changes today?
 - How much should the simulation decide, and how much should the game master?
-- Browser only, or accounts and a server? Sharing and player views probably need a server.
+- Should worlds be shareable, with player views? Accounts and the server make that possible.
 - Keep the Terrafactorem name?
 
 ### Next Steps
@@ -188,7 +198,17 @@ later feature, need every player's consent to record; see `../brainstorming/stre
 Runs on the k3s cluster described in `../CLAUDE.md`, at `https://terrafactorem.cwnel.com`
 (namespace `terrafactorem`). Manifests are in `k8s/base` and `k8s/overlays/prod`. Every push to
 `main` runs `.github/workflows/deploy.yml`: test, push the image to GHCR, then apply. The last step
-needs the `KUBECONFIG` and `TS_AUTHKEY` repo secrets; the app itself has no secrets or database.
+needs the `KUBECONFIG` and `TS_AUTHKEY` repo secrets.
+
+Two features stay off, without failing the deploy, until they're set up:
+
+- **Accounts** need a database in `platform-pg` and a `db-creds` Secret in the `terrafactorem`
+  namespace, with keys `host`, `port`, `database`, `username`, and `password`. CI doesn't create it.
+- **Password reset emails** need the `RESEND_API_KEY` and `EMAIL_FROM` repo secrets. The workflow
+  copies them into the `app-secrets` Secret.
+
+After adding either by hand, restart the deployment; it reads them only at startup.
+
 The container listens on `PORT` (default 3000) and returns 200 from `GET /health`.
 
 The old AWS setup is gone, so these are dead leftovers; don't run or extend them:

@@ -28,6 +28,13 @@ const SCHEMA = [
     user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
     expires_at timestamptz NOT NULL
   )`,
+  // Browsers that have signed in to an account before; see sessions.ts
+  `CREATE TABLE IF NOT EXISTS devices (
+    token_hash text NOT NULL,
+    user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL,
+    PRIMARY KEY (token_hash, user_id)
+  )`,
   // The world is kept as the JSON text it arrived as; the server never looks inside it
   `CREATE TABLE IF NOT EXISTS worlds (
     user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,

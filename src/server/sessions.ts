@@ -12,6 +12,7 @@ export interface User {
 
 const DAY = 24 * 60 * 60 * 1000;
 const LIFETIME = 30 * DAY;
+const DEVICE_LIFETIME = 365 * DAY;
 
 export function newToken(): string {
   return randomBytes(32).toString("base64url");
@@ -25,14 +26,32 @@ export function hashToken(token: string): string {
 export function sessions(db: Db, secure: boolean) {
   // "__Host-" stops other cwnel.com sites from setting this cookie
   const cookie = secure ? "__Host-session" : "session";
+  const deviceCookie = secure ? "__Host-device" : "device";
   const options = { httpOnly: true, secure, sameSite: "lax", path: "/" } as const;
 
-  function tokenHash(req: Request): string | null {
+  function readCookie(req: Request, wanted: string): string | null {
     for (const part of (req.headers.cookie ?? "").split(";")) {
       const [name, value] = part.trim().split("=");
-      if (name === cookie && value) return hashToken(value);
+      if (name === wanted && value) return value;
     }
     return null;
+  }
+
+  function tokenHash(req: Request): string | null {
+    const token = readCookie(req, cookie);
+    return token && hashToken(token);
+  }
+
+  /** Mark this browser as one that has signed in to the account. Outlasts signing out. */
+  async function rememberDevice(req: Request, res: Response, userId: string) {
+    const token = readCookie(req, deviceCookie) ?? newToken();
+    await db.query(`DELETE FROM devices WHERE expires_at <= now()`);
+    await db.query(
+      `INSERT INTO devices (token_hash, user_id, expires_at) VALUES ($1, $2, $3)
+       ON CONFLICT (token_hash, user_id) DO UPDATE SET expires_at = excluded.expires_at`,
+      [hashToken(token), userId, new Date(Date.now() + DEVICE_LIFETIME)]
+    );
+    res.cookie(deviceCookie, token, { ...options, maxAge: DEVICE_LIFETIME });
   }
 
   async function find(req: Request, res: Response): Promise<User | null> {
@@ -59,6 +78,21 @@ export function sessions(db: Db, secure: boolean) {
   return {
     find,
 
+    /**
+     * An id for this browser if it has signed in to this account before. It doesn't
+     * sign anyone in; it only keeps strangers' wrong guesses from locking them out.
+     */
+    async knownDevice(req: Request, email: string): Promise<string | null> {
+      const token = readCookie(req, deviceCookie);
+      if (!token) return null;
+      const { rows } = await db.query(
+        `SELECT d.token_hash, d.user_id FROM devices d JOIN users u ON u.id = d.user_id
+         WHERE d.token_hash = $1 AND u.email = $2 AND d.expires_at > now()`,
+        [hashToken(token), email]
+      );
+      return rows[0] ? `${rows[0].token_hash} ${rows[0].user_id}` : null;
+    },
+
     /** Always makes a new token, so one planted before signing in is worthless. */
     async start(req: Request, res: Response, userId: string) {
       const token = newToken();
@@ -70,6 +104,7 @@ export function sessions(db: Db, secure: boolean) {
         [hashToken(token), userId, new Date(Date.now() + LIFETIME)]
       );
       res.cookie(cookie, token, { ...options, maxAge: LIFETIME });
+      await rememberDevice(req, res, userId);
     },
 
     async end(req: Request, res: Response) {
