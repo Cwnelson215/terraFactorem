@@ -1,0 +1,100 @@
+name: Deploy to k3s
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/cwnelson215/terrafactorem
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  image:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # Needs the KUBECONFIG and TS_AUTHKEY repo secrets.
+  deploy:
+    needs: image
+    runs-on: ubuntu-latest
+    concurrency: deploy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: 'v1.34.0'
+      - uses: imranismail/setup-kustomize@v2
+        with:
+          kustomize-version: '5.4.3'
+      - name: Connect to tailnet
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+      - name: Configure kubectl
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG }}
+        run: |
+          umask 077
+          mkdir -p "$HOME/.kube"
+          echo "$KUBECONFIG_B64" | base64 -d > "$HOME/.kube/config"
+
+      # Joining the tailnet returns before a path to bulbasaur is up. Any HTTP
+      # status, even 401, means the API server is reachable.
+      - name: Wait for the cluster
+        run: |
+          server=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+          for i in $(seq 12); do
+            code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 "$server/readyz" || true)
+            [ "$code" != "000" ] && exit 0
+            sleep 5
+          done
+          echo "::error::API server unreachable over the tailnet"
+          exit 1
+
+      - name: Deploy
+        run: |
+          (cd k8s/overlays/prod && kustomize edit set image "$IMAGE=$IMAGE:$GITHUB_SHA")
+          kubectl apply -k k8s/overlays/prod
+          kubectl rollout status deployment/terrafactorem -n terrafactorem --timeout=3m

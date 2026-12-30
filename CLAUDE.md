@@ -11,7 +11,7 @@ whose history can be simulated, explored, and edited, and which keeps changing b
 **Status (2026-12-29):** the map generator works, and worlds can be saved in the browser and
 exported/imported as JSON. Cultures and states can be generated and edited (borders, names,
 colors, capitals, add/delete, undo). There is no timeline, and nothing in the UI creates later
-events, moves, or rumors yet. There is no server storage, and it isn't deployed anywhere.
+events, moves, or rumors yet. There is no server storage. It deploys to k3s; see Hosting.
 
 It's a passion and portfolio project first, with possible income second. `README.md` has the
 feature list, roadmap, and pricing ideas. Update this file as decisions are made.
@@ -185,12 +185,15 @@ later feature, need every player's consent to record; see `../brainstorming/stre
 
 ## Hosting
 
-Not deployed. The old AWS setup is gone, so these are dead leftovers; don't run or extend them:
+Runs on the k3s cluster described in `../CLAUDE.md`, at `https://terrafactorem.cwnel.com`
+(namespace `terrafactorem`). Manifests are in `k8s/base` and `k8s/overlays/prod`. Every push to
+`main` runs `.github/workflows/deploy.yml`: test, push the image to GHCR, then apply. The last step
+needs the `KUBECONFIG` and `TS_AUTHKEY` repo secrets; the app itself has no secrets or database.
+The container listens on `PORT` (default 3000) and returns 200 from `GET /health`.
+
+The old AWS setup is gone, so these are dead leftovers; don't run or extend them:
 `index.ts` (root), `Pulumi.yaml`, `Pulumi.dev.yaml`, `.github/workflows/deploy.yml.txt`, and the
 root `preview`, `up`, and `destroy` scripts.
-
-New hosting goes on the k3s cluster described in `../CLAUDE.md`. The container must listen on
-`PORT` (default 3000) and return 200 from `GET /health`; the `Dockerfile` already does this.
 
 ## Known Cleanup
 

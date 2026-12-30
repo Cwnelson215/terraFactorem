@@ -1,0 +1,9 @@
+# Only src/ is needed. The committed src/node_modules and src/dist must stay out,
+# or they would overwrite what the image installs and builds.
+*
+!src
+**/node_modules
+**/dist
+**/.env*
+**/*.pem
+**/*.key
