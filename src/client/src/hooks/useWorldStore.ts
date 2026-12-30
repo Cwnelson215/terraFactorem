@@ -94,10 +94,24 @@ export const useWorldStore = create<WorldStore>((set, get) => {
    */
   let accountVersions: string[] = [];
 
-  async function store(world: World, buildsOn: string[]): Promise<Place> {
-    const place = savingPlace();
-    await (place === "account" ? cloud : storage).saveWorld(world, buildsOn);
-    return place;
+  /** The version saved in this browser that the open world builds on, if any. */
+  let browserVersion: string | null = null;
+
+  /** Asks before replacing a browser copy with edits that this world doesn't have. */
+  async function saveToBrowser(world: World, versions: string[], replaces: string | null) {
+    const other = await storage.saveWorld(world, versions, replaces);
+    if (other === null) return;
+    const when = new Date(other).toLocaleString();
+    if (
+      !window.confirm(
+        `This browser has a different copy of this world, saved ${when}. Replace it with this one?`
+      )
+    ) {
+      throw new Error("Not saved. To keep both copies, export this one and import it");
+    }
+    if ((await storage.saveWorld(world, versions, other)) !== null) {
+      throw new Error("Not saved, because the copy in this browser just changed. Try again");
+    }
   }
 
   function show(
@@ -107,6 +121,7 @@ export const useWorldStore = create<WorldStore>((set, get) => {
   ) {
     lastGroup = undefined;
     accountVersions = versions;
+    browserVersion = stored === "browser" ? world.updatedAt : null;
     set({ world, baseline: world, stored, past: [], future: [] });
     useMapStore.getState().setParams(world.terrain);
   }
@@ -179,10 +194,16 @@ export const useWorldStore = create<WorldStore>((set, get) => {
           name: get().world.name.trim() || "Untitled world",
           updatedAt: new Date().toISOString(),
         };
-        const buildsOn = accountVersions;
-        if (savingPlace() === "account") accountVersions = [...buildsOn, world.updatedAt];
-        const place = await store(world, buildsOn);
-        if (place === "account") accountVersions = [world.updatedAt];
+        const place = savingPlace();
+        if (place === "account") {
+          const replaces = accountVersions;
+          accountVersions = [...replaces, world.updatedAt];
+          await cloud.saveWorld(world, replaces);
+          accountVersions = [world.updatedAt];
+        } else {
+          await saveToBrowser(world, accountVersions, browserVersion);
+          browserVersion = world.updatedAt;
+        }
         // Keep any map edits made while the save was running.
         set((state) => ({
           world: {
@@ -223,7 +244,10 @@ export const useWorldStore = create<WorldStore>((set, get) => {
       attempt(async () => {
         // A new id, so importing an old backup can't replace a saved world.
         const world = { ...parseWorldFile(await file.text()), id: crypto.randomUUID() };
-        show(world, await store(world, []));
+        const place = savingPlace();
+        if (place === "account") await cloud.saveWorld(world, []);
+        else await saveToBrowser(world, [], null);
+        show(world, place);
         await loadList();
       }),
 

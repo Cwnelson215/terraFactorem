@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
 
 // The account store reads the address as it loads
-Object.assign(globalThis, { window: { location: { hash: "" } }, indexedDB: fakeIndexedDB() });
+const confirm = mock.fn((_question: string) => false);
+Object.assign(globalThis, {
+  window: { location: { hash: "" }, confirm },
+  indexedDB: fakeIndexedDB(),
+});
 const stores = Promise.all([import("./useAccountStore"), import("./useWorldStore")]);
 
 /** The account's worlds, refusing outdated saves as the server does. */
@@ -48,6 +52,7 @@ async function changeElsewhere() {
 }
 
 beforeEach(async () => {
+  confirm.mock.resetCalls();
   await signIn();
   (await worldStore()).startNew();
 });
@@ -103,6 +108,48 @@ for (const reopened of [false, true]) {
   });
 }
 
+test("a browser copy with other edits is only replaced after asking", async () => {
+  const browserCopy = async () => {
+    const { savedWorlds, world } = await worldStore();
+    return savedWorlds.find(({ id, place }) => id === world.id && place === "browser")!;
+  };
+  const signOut = async () => (await stores)[0].useAccountStore.setState({ user: null });
+
+  assert.equal(await save("copied"), null);
+  const { id, name, updatedAt } = (await worldStore()).world;
+  await signOut();
+  assert.equal(await save("only in browser"), null);
+  assert.equal(await save("still only in browser"), null); // its own copy, so no question
+  await signIn();
+  await (await worldStore()).open({ id, name, updatedAt, place: "account" });
+
+  connection = "signed out";
+  assert.match((await save("from account"))!, /signed out/);
+  assert.equal(confirm.mock.callCount(), 0);
+  assert.match((await save("from account"))!, /keep both/);
+  assert.equal(confirm.mock.callCount(), 1);
+  assert.equal((await worldStore()).stored, "account");
+  await (await worldStore()).refreshList();
+  assert.equal((await browserCopy()).name, "still only in browser");
+
+  confirm.mock.mockImplementationOnce(() => true);
+  assert.equal(await save("from account"), null);
+  assert.equal((await browserCopy()).name, "from account");
+  assert.equal(await save("again"), null);
+  assert.equal(confirm.mock.callCount(), 2);
+});
+
+test("a browser copy the account's version came from is replaced without asking", async () => {
+  const { useAccountStore } = (await stores)[0];
+  useAccountStore.setState({ user: null });
+  assert.equal(await save("in browser"), null);
+  await signIn();
+  assert.equal(await save("in account"), null);
+  useAccountStore.setState({ user: null });
+  assert.equal(await save("in browser again"), null);
+  assert.equal(confirm.mock.callCount(), 0);
+});
+
 test("opened and imported worlds can be saved to the account again", async () => {
   assert.equal(await save("one"), null);
   const { id, name, updatedAt } = (await worldStore()).world;
@@ -121,7 +168,11 @@ function fakeIndexedDB() {
   const rows = new Map<string, any>();
   const store = {
     getAll: () => ({ result: [...rows.values()] }),
-    get: (id: string) => ({ result: rows.get(id) }),
+    get: (id: string) => {
+      const request: any = { result: rows.get(id) };
+      queueMicrotask(() => request.onsuccess?.());
+      return request;
+    },
     put: (row: any) => ({ result: rows.set(row.id, structuredClone(row)) && row.id }),
     delete: (id: string) => ({ result: void rows.delete(id) }),
   };

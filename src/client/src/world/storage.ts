@@ -34,9 +34,26 @@ export async function loadWorld(
   return { world: parseWorld(data), accountVersions: data.accountVersions ?? [] };
 }
 
-/** `accountVersions` are the versions in the user's account that this one builds on. */
-export async function saveWorld(world: World, accountVersions: string[]): Promise<void> {
-  await run("readwrite", (store) => store.put({ ...world, accountVersions }));
+/**
+ * Save unless this browser holds a version other than `replaces`, the one this world
+ * builds on. Returns the version in the way, or null once saved. `accountVersions` are
+ * the versions in the user's account that this world builds on.
+ */
+export async function saveWorld(
+  world: World,
+  accountVersions: string[],
+  replaces: string | null
+): Promise<string | null> {
+  const inTheWay = (saved?: World) => saved !== undefined && saved.updatedAt !== replaces;
+  // Checked and saved in one transaction, so another tab can't save in between
+  const saved = await run<World | undefined>("readwrite", (store) => {
+    const request: IDBRequest<World | undefined> = store.get(world.id);
+    request.onsuccess = () => {
+      if (!inTheWay(request.result)) store.put({ ...world, accountVersions });
+    };
+    return request;
+  });
+  return inTheWay(saved) ? saved!.updatedAt : null;
 }
 
 export async function deleteWorld(id: string): Promise<void> {
