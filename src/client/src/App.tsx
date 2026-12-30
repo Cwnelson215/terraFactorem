@@ -1,9 +1,11 @@
-import type { ComponentType } from "react";
+import { useEffect, type ComponentType } from "react";
+import AccountDialog from "./components/account/AccountDialog";
 import GazetteerLayout from "./components/layouts/GazetteerLayout";
 import ModuleLayout from "./components/layouts/ModuleLayout";
 import ReliefLayout from "./components/layouts/ReliefLayout";
 import SurveyLayout from "./components/layouts/SurveyLayout";
 import SettingsDialog from "./components/settings/SettingsDialog";
+import { useAccountStore } from "./hooks/useAccountStore";
 import { useMapGeneration } from "./hooks/useMapGeneration";
 import { useSettingsStore } from "./hooks/useSettingsStore";
 import { useUndoKeys } from "./hooks/useUndoKeys";
@@ -22,12 +24,20 @@ export default function App() {
   useUndoKeys();
   useWarnBeforeClosing();
   const { skin, open, setOpen } = useSettingsStore();
+  const account = useAccountStore();
   const Layout = LAYOUTS[skin];
+
+  useEffect(() => {
+    void useAccountStore.getState().load();
+  }, []);
 
   return (
     <div className="app" data-skin={skin}>
       <Layout />
       {open && <SettingsDialog onClose={() => setOpen(false)} />}
+      {account.open && account.available && (
+        <AccountDialog onClose={() => account.setOpen(false)} />
+      )}
     </div>
   );
 }

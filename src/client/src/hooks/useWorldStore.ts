@@ -1,12 +1,23 @@
 import { create } from "zustand";
 import { DEFAULT_PARAMS } from "../engine/types";
+import { ApiError } from "../account/api";
+import * as cloud from "../account/cloudWorlds";
 import { createWorld } from "../world/createWorld";
 import { parseWorldFile } from "../world/parseWorld";
 import * as storage from "../world/storage";
 import { replayEvents } from "../world/replay";
 import { amendSetup, replaceSetup } from "../world/setup";
 import type { Effect, World, WorldEvent, WorldState } from "../world/types";
+import { useAccountStore } from "./useAccountStore";
 import { sameParams, useMapStore } from "./useMapStore";
+
+/** Signed-in users save to their account, and everyone else to this browser. */
+export type Place = "browser" | "account";
+export type SavedWorld = storage.WorldSummary & { place: Place };
+
+function savingPlace(): Place {
+  return useAccountStore.getState().user ? "account" : "browser";
+}
 
 /**
  * The open world. Live terrain settings stay in useMapStore; `world.terrain`
@@ -16,9 +27,9 @@ interface WorldStore {
   world: World;
   /** `world` as last saved, opened, or started. */
   baseline: World;
-  /** Whether this world exists in browser storage. */
-  stored: boolean;
-  savedWorlds: storage.WorldSummary[];
+  /** Where this world is saved, or null if it isn't. */
+  stored: Place | null;
+  savedWorlds: SavedWorld[];
   /** Event lists to go back or forward to. */
   past: WorldEvent[][];
   future: WorldEvent[][];
@@ -36,9 +47,11 @@ interface WorldStore {
   refreshList: () => Promise<void>;
   startNew: () => void;
   save: () => Promise<void>;
-  open: (id: string) => Promise<void>;
-  remove: (id: string) => Promise<void>;
+  open: (saved: SavedWorld) => Promise<void>;
+  remove: (saved: SavedWorld) => Promise<void>;
   importFile: (file: File) => Promise<void>;
+  /** Forget the account's worlds once it's signed out. `keepOpen` leaves the map as it is. */
+  leaveAccount: (keepOpen: boolean) => void;
 }
 
 const MAX_UNDO = 100;
@@ -53,6 +66,9 @@ export const useWorldStore = create<WorldStore>((set, get) => {
     try {
       await action();
     } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        useAccountStore.setState({ user: null });
+      }
       set({ error: error instanceof Error ? error.message : String(error) });
     } finally {
       set({ busy: false });
@@ -60,10 +76,25 @@ export const useWorldStore = create<WorldStore>((set, get) => {
   }
 
   async function loadList() {
-    set({ savedWorlds: await storage.listWorlds() });
+    const inBrowser = (await storage.listWorlds()).map(
+      (saved): SavedWorld => ({ ...saved, place: "browser" })
+    );
+    set({ savedWorlds: inBrowser }); // still useful if the server can't be reached
+    if (!useAccountStore.getState().user) return;
+    const inAccount = (await cloud.listWorlds()).map(
+      (saved): SavedWorld => ({ ...saved, place: "account" })
+    );
+    set({ savedWorlds: [...inAccount, ...inBrowser] });
   }
 
-  function show(world: World, stored: boolean) {
+  async function store(world: World, replaces: string | null): Promise<Place> {
+    const place = savingPlace();
+    if (place === "account") await cloud.saveWorld(world, replaces);
+    else await storage.saveWorld(world);
+    return place;
+  }
+
+  function show(world: World, stored: Place | null) {
     lastGroup = undefined;
     set({ world, baseline: world, stored, past: [], future: [] });
     useMapStore.getState().setParams(world.terrain);
@@ -85,7 +116,7 @@ export const useWorldStore = create<WorldStore>((set, get) => {
   return {
     world: firstWorld,
     baseline: firstWorld,
-    stored: false,
+    stored: null,
     savedWorlds: [],
     past: [],
     future: [],
@@ -127,7 +158,7 @@ export const useWorldStore = create<WorldStore>((set, get) => {
 
     startNew: () => {
       set({ error: null });
-      show(createWorld(useMapStore.getState().params), false);
+      show(createWorld(useMapStore.getState().params), null);
     },
 
     save: () =>
@@ -137,7 +168,8 @@ export const useWorldStore = create<WorldStore>((set, get) => {
           name: get().world.name.trim() || "Untitled world",
           updatedAt: new Date().toISOString(),
         };
-        await storage.saveWorld(world);
+        const { stored, baseline } = get();
+        const place = await store(world, stored === "account" ? baseline.updatedAt : null);
         // Keep any map edits made while the save was running.
         set((state) => ({
           world: {
@@ -147,26 +179,26 @@ export const useWorldStore = create<WorldStore>((set, get) => {
             updatedAt: world.updatedAt,
           },
           baseline: world,
-          stored: true,
+          stored: place,
         }));
         await loadList();
       }),
 
-    open: (id) =>
+    open: ({ id, place }) =>
       attempt(async () => {
-        const world = await storage.loadWorld(id);
+        const world = await (place === "account" ? cloud : storage).loadWorld(id);
         if (!world) {
           await loadList();
           throw new Error("That world is no longer saved in this browser");
         }
-        show(world, true);
+        show(world, place);
       }),
 
-    remove: (id) =>
+    remove: ({ id, place }) =>
       attempt(async () => {
-        await storage.deleteWorld(id);
+        await (place === "account" ? cloud : storage).deleteWorld(id);
         // Keep a deleted world on screen, so it can still be saved again.
-        if (get().world.id === id) set({ stored: false });
+        if (get().world.id === id && get().stored === place) set({ stored: null });
         await loadList();
       }),
 
@@ -174,10 +206,16 @@ export const useWorldStore = create<WorldStore>((set, get) => {
       attempt(async () => {
         // A new id, so importing an old backup can't replace a saved world.
         const world = { ...parseWorldFile(await file.text()), id: crypto.randomUUID() };
-        await storage.saveWorld(world);
-        show(world, true);
+        show(world, await store(world, null));
         await loadList();
       }),
+
+    leaveAccount: (keepOpen) => {
+      set({ savedWorlds: [], error: null });
+      if (get().stored !== "account") return;
+      if (keepOpen) set({ stored: null });
+      else show(createWorld(DEFAULT_PARAMS), null);
+    },
   };
 });
 

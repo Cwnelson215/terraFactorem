@@ -93,6 +93,19 @@ jobs:
           echo "::error::API server unreachable over the tailnet"
           exit 1
 
+      # Password reset emails stay off until both secrets are set.
+      - name: Apply app-secrets
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+        run: |
+          kubectl create secret generic app-secrets \
+            --namespace terrafactorem \
+            --from-literal=RESEND_API_KEY="$RESEND_API_KEY" \
+            --from-literal=EMAIL_FROM="$EMAIL_FROM" \
+            --dry-run=client -o yaml \
+            | kubectl apply -f -
+
       - name: Deploy
         run: |
           (cd k8s/overlays/prod && kustomize edit set image "$IMAGE=$IMAGE:$GITHUB_SHA")

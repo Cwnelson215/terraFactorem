@@ -159,6 +159,18 @@ input[type="range"]::-moz-range-thumb {
 .skin-option:has(:focus-visible) img { outline-offset: 3px; }
 .saved-worlds { display: flex; flex-direction: column; gap: 6px; }
 .saved-worlds li { display: flex; gap: 8px; align-items: center; }
+.saved-place { display: flex; flex-direction: column; gap: 8px; }
+h3, .profile summary { font-size: 16px; font-weight: 650; }
+
+.account-button { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.account-form { display: flex; flex-direction: column; gap: 12px; max-width: 400px; }
+.account-form .btn { align-self: flex-start; }
+.account-field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.account-links { flex-wrap: wrap; }
+.account-links .btn { flex: none; }
+.profile { display: flex; flex-direction: column; gap: 18px; }
+.profile summary { cursor: pointer; }
+.profile details .account-form { margin-top: 12px; }
 
 @media (max-width: 900px) {
   .app { height: auto; min-height: 100%; overflow: visible; }

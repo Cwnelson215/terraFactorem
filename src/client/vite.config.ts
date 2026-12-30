@@ -12,6 +12,8 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/health": "http://localhost:3000",
+      // Keeps the browser's Host header, which the server checks against Origin
+      "/api": { target: "http://localhost:3000", changeOrigin: false },
     },
   },
 });
