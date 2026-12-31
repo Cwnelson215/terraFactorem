@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import type { AddressInfo } from "node:net";
+import { createServer } from "node:http";
+import { connect, type AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import { DEFAULT_PARAMS } from "../client/src/engine/types";
 import { createWorld } from "../client/src/world/createWorld";
@@ -244,6 +245,124 @@ test("an account's storage is limited, even with saves at the same time", async 
     })
   );
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 413, 413]);
+});
+
+test("one account can't hold many transfers open, and dropped ones free their place", async () => {
+  const user = await signUp("transfers@example.com");
+  const world = createWorld(DEFAULT_PARAMS);
+  const path = `/worlds/${world.id}`;
+  await user.send("PUT", path, { world, replaces: [] });
+
+  // Two saves that never finish sending
+  const { port } = new URL(url);
+  const stalled = [1, 2].map(() => {
+    const socket = connect(Number(port), "localhost");
+    socket.on("error", () => {});
+    socket.write(
+      `PUT /api${path} HTTP/1.1\r\nHost: localhost:${port}\r\nOrigin: ${url}\r\n` +
+        `Cookie: ${user.cookie}\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{`
+    );
+    return socket;
+  });
+  const status = async () => (await user.send("GET", path)).status;
+  const until = async (wanted: number) => {
+    for (let i = 0; i < 100 && (await status()) !== wanted; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.equal(await status(), wanted);
+  };
+  await until(429);
+  const other = await signUp("transfers-other@example.com");
+  assert.equal((await other.send("GET", path)).status, 404); // others aren't held up
+  stalled.forEach((socket) => socket.destroy());
+  await until(200);
+});
+
+test("connections dropped during the sign-in check don't use up places", async () => {
+  const user = await signUp("dropped@example.com");
+  const world = createWorld(DEFAULT_PARAMS);
+  await user.send("PUT", `/worlds/${world.id}`, { world, replaces: [] });
+
+  // Holds each sign-in check until told to go on
+  let checking = 0;
+  let goOn = () => {};
+  let held: Promise<void> | null = new Promise((resolve) => (goOn = resolve));
+  const slow = createApp({
+    db: {
+      ...db,
+      async query(sql, params) {
+        if (held && sql.includes("FROM sessions")) {
+          checking++;
+          await held;
+        }
+        return db.query(sql, params);
+      },
+    },
+    sendEmail: null,
+    appUrl: url,
+    secure: false,
+    clientDist: "/nonexistent",
+  });
+  let closed = 0;
+  const server = createServer((req, res) => {
+    res.once("close", () => closed++);
+    slow(req, res);
+  }).listen(0);
+  await new Promise((resolve) => server.once("listening", resolve));
+  const until = async (done: () => boolean) => {
+    for (let i = 0; i < 100 && !done(); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(done());
+  };
+  try {
+    const address = `http://localhost:${(server.address() as AddressInfo).port}/api/worlds/${world.id}`;
+    const headers = { Cookie: user.cookie };
+    const abort = new AbortController();
+    const dropped = [1, 2].map(() =>
+      fetch(address, { headers, signal: abort.signal }).catch(() => {})
+    );
+    await until(() => checking === 2);
+    abort.abort();
+    await Promise.all(dropped);
+    await until(() => closed === 2);
+    held = null;
+    goOn();
+    await new Promise((r) => setTimeout(r, 100)); // let the dropped requests carry on
+    assert.equal((await fetch(address, { headers })).status, 200);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+});
+
+test("a full site refuses new worlds but still saves ones that don't grow", async () => {
+  const full = createApp({
+    db,
+    sendEmail: null,
+    appUrl: url,
+    secure: false,
+    clientDist: "/nonexistent",
+    maxSiteBytes: 1,
+  }).listen(0);
+  await new Promise((resolve) => full.once("listening", resolve));
+  try {
+    const user = await signUp("site-full@example.com");
+    const world = createWorld(DEFAULT_PARAMS, "Kept");
+    await user.send("PUT", `/worlds/${world.id}`, { world, replaces: [] });
+    const origin = `http://localhost:${(full.address() as AddressInfo).port}`;
+    const put = async (w: typeof world) =>
+      (
+        await fetch(`${origin}/api/worlds/${w.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", Origin: origin, Cookie: user.cookie },
+          body: JSON.stringify({ world: w, replaces: [world.updatedAt] }),
+        })
+      ).status;
+    assert.equal(await put(createWorld(DEFAULT_PARAMS)), 507);
+    assert.equal(await put({ ...world, name: "Kep2" }), 200);
+  } finally {
+    full.close();
+    full.closeAllConnections();
+  }
 });
 
 test("changing the password needs the old one and signs out other devices", async () => {

@@ -17,9 +17,12 @@ export interface AppOptions {
   /** Whether the site is served over HTTPS. */
   secure: boolean;
   clientDist: string;
+  /** Room for everyone's saved worlds together. */
+  maxSiteBytes?: number;
 }
 
-export function createApp({ db, sendEmail, appUrl, secure, clientDist }: AppOptions) {
+export function createApp(options: AppOptions) {
+  const { db, sendEmail, appUrl, secure, clientDist, maxSiteBytes } = options;
   const app = express();
   // Traefik is the one proxy whose X-Forwarded-For we can believe
   app.set("trust proxy", 1);
@@ -72,7 +75,7 @@ export function createApp({ db, sendEmail, appUrl, secure, clientDist }: AppOpti
         res.json({ accounts: true, passwordReset: sendEmail !== null, user });
       })
     );
-    api.use("/worlds", worldRoutes(db, active));
+    api.use("/worlds", worldRoutes(db, active, maxSiteBytes));
     api.use(accountRoutes(db, active, sendEmail, appUrl));
   } else {
     api.get("/session", (_req, res) => {
