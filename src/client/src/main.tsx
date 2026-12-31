@@ -7,8 +7,14 @@ import "./styles/survey.css";
 import "./styles/module.css";
 import "./styles/gazetteer.css";
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);
+// The server can't tell reliably whether a visitor came over HTTPS, but the browser can.
+// Passwords must never be typed into a page sent over plain HTTP.
+if (import.meta.env.PROD && !window.isSecureContext) {
+  window.location.replace(window.location.href.replace(/^http:/, "https:"));
+} else {
+  ReactDOM.createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>
+  );
+}

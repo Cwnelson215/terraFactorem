@@ -2,17 +2,22 @@ import express, { Router } from "express";
 import { parseWorld, WorldFormatError } from "../client/src/world/parseWorld";
 import type { Db } from "./db";
 import { handler, HttpError } from "./errors";
-import { limiter, MINUTE } from "./limits";
+import { limiter, MINUTE, transferLimit } from "./limits";
 import type { Sessions } from "./sessions";
 
 const MAX_WORLDS = 100;
-const MAX_ACCOUNT_BYTES = 50 * 1024 * 1024;
+const MAX_ACCOUNT_BYTES = 20 * 1024 * 1024;
+/** Other apps share this database's disk, so all accounts together are limited too. */
+const MAX_SITE_BYTES = 2 * 1024 * 1024 * 1024;
+/** Generated worlds are about 20 KB. */
+const MAX_WORLD_SIZE = "1mb";
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** Every query here is limited to the signed-in user's own worlds. */
-export function worldRoutes(db: Db, sessions: Sessions): Router {
+export function worldRoutes(db: Db, sessions: Sessions, maxSiteBytes = MAX_SITE_BYTES): Router {
   const router = Router();
   const saves = limiter(60, MINUTE);
+  const transfers = transferLimit(2, 20, 30_000);
   router.use(sessions.required);
 
   router.param("id", (_req, _res, next, id) =>
@@ -32,6 +37,7 @@ export function worldRoutes(db: Db, sessions: Sessions): Router {
 
   router.get(
     "/:id",
+    transfers,
     handler(async (req, res) => {
       const { rows } = await db.query(
         `SELECT data FROM worlds WHERE user_id = $1 AND id = $2`,
@@ -51,7 +57,8 @@ export function worldRoutes(db: Db, sessions: Sessions): Router {
       saves.hit(res.locals.user.id); // before reading a large body
       next();
     },
-    express.json({ limit: "5mb" }),
+    transfers,
+    express.json({ limit: MAX_WORLD_SIZE }),
     handler(async (req, res) => {
       const userId = res.locals.user.id;
       const world = readWorld(req.body?.world);
@@ -66,7 +73,7 @@ export function worldRoutes(db: Db, sessions: Sessions): Router {
         // One save at a time per account, so the limits below can't be raced past
         await tx.query(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, [userId]);
         const { rows } = await tx.query(
-          `SELECT updated_at FROM worlds WHERE user_id = $1 AND id = $2`,
+          `SELECT updated_at, octet_length(data) AS bytes FROM worlds WHERE user_id = $1 AND id = $2`,
           [userId, world.id]
         );
         if (rows[0] && !replaces.some((version) => isoDate(version) === rows[0].updated_at)) {
@@ -83,6 +90,18 @@ export function worldRoutes(db: Db, sessions: Sessions): Router {
         const { count, bytes } = others.rows[0];
         if (count >= MAX_WORLDS || bytes + Buffer.byteLength(data) > MAX_ACCOUNT_BYTES) {
           throw new HttpError(413, "Your account is full. Delete a world to make room");
+        }
+        // Saves that don't grow a world still work when the site is full
+        if (Buffer.byteLength(data) > (rows[0]?.bytes ?? 0)) {
+          const site = await tx.query(
+            `SELECT coalesce(sum(octet_length(data)), 0)::float8 AS bytes FROM worlds`
+          );
+          if (site.rows[0].bytes + Buffer.byteLength(data) > maxSiteBytes) {
+            throw new HttpError(
+              507,
+              "The server is out of room for worlds. Export yours to keep your changes"
+            );
+          }
         }
         await tx.query(
           `INSERT INTO worlds (user_id, id, name, updated_at, data) VALUES ($1, $2, $3, $4, $5)

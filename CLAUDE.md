@@ -43,7 +43,8 @@ npm test           # engine, world, and server, using Node's test runner through
   the rest still works. `npm run dev` uses a local database in `src/.dev-data`
   - `app.ts`: routes and security headers; `db.ts`: connection and tables, created at startup
   - `accounts.ts`, `sessions.ts`, `passwords.ts`, `limits.ts`: sign-in, cookies, hashing, rate limits
-  - `worlds.ts`: saved worlds; refuses a save that would overwrite another device's
+  - `worlds.ts`: saved worlds; refuses a save that would overwrite another device's. Limits protect
+    bulbasaur: 1 MB a world, 20 MB an account, 2 GB for the site, and few transfers at once
   - `email.ts`: password reset emails through Resend
 - `src/client/src/account/`, `hooks/useAccountStore.ts`, `components/account/`: the client side of
   accounts
@@ -200,6 +201,9 @@ Runs on the k3s cluster described in `../CLAUDE.md`, at `https://terrafactorem.c
 (namespace `terrafactorem`). Manifests are in `k8s/base` and `k8s/overlays/prod`. Every push to
 `main` runs `.github/workflows/deploy.yml`: test, push the image to GHCR, then apply. The last step
 needs the `KUBECONFIG` and `TS_AUTHKEY` repo secrets.
+
+Maps and history must keep running in the browser, never in the server: that's what keeps the load
+on bulbasaur small. The pod is capped at 512 MB of memory and one CPU core.
 
 Two features stay off, without failing the deploy, until they're set up:
 

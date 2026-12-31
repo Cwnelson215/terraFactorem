@@ -1,3 +1,4 @@
+import type { RequestHandler } from "express";
 import { HttpError } from "./errors";
 
 const MAX_KEYS = 50_000;
@@ -39,6 +40,37 @@ export function limiter(max: number, windowMs: number, now = Date.now) {
     reset(key: string) {
       tries.delete(key);
     },
+  };
+}
+
+/**
+ * Allows only so many requests at once, for one account and for the whole site, because
+ * each holds a world in memory. One that takes too long is cut off, so a visitor who
+ * stops sending or reading can't keep a place.
+ */
+export function transferLimit(perUser: number, total: number, maxMs: number): RequestHandler {
+  const running = new Map<string, number>();
+  let all = 0;
+
+  return (req, res, next) => {
+    const user: string = res.locals.user.id;
+    const mine = running.get(user) ?? 0;
+    if (mine >= perUser) {
+      throw new HttpError(429, "Your last save or download is still running. Try again soon");
+    }
+    if (all >= total) throw new HttpError(503, "The server is busy. Try again in a minute");
+    running.set(user, mine + 1);
+    all++;
+
+    const timer = setTimeout(() => req.socket.destroy(), maxMs);
+    res.once("close", () => {
+      clearTimeout(timer);
+      all--;
+      const left = running.get(user)! - 1;
+      if (left > 0) running.set(user, left);
+      else running.delete(user);
+    });
+    next();
   };
 }
 
