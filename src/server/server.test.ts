@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import { DEFAULT_PARAMS } from "../client/src/engine/types";
@@ -275,6 +276,62 @@ test("one account can't hold many transfers open, and dropped ones free their pl
   assert.equal((await other.send("GET", path)).status, 404); // others aren't held up
   stalled.forEach((socket) => socket.destroy());
   await until(200);
+});
+
+test("connections dropped during the sign-in check don't use up places", async () => {
+  const user = await signUp("dropped@example.com");
+  const world = createWorld(DEFAULT_PARAMS);
+  await user.send("PUT", `/worlds/${world.id}`, { world, replaces: [] });
+
+  // Holds each sign-in check until told to go on
+  let checking = 0;
+  let goOn = () => {};
+  let held: Promise<void> | null = new Promise((resolve) => (goOn = resolve));
+  const slow = createApp({
+    db: {
+      ...db,
+      async query(sql, params) {
+        if (held && sql.includes("FROM sessions")) {
+          checking++;
+          await held;
+        }
+        return db.query(sql, params);
+      },
+    },
+    sendEmail: null,
+    appUrl: url,
+    secure: false,
+    clientDist: "/nonexistent",
+  });
+  let closed = 0;
+  const server = createServer((req, res) => {
+    res.once("close", () => closed++);
+    slow(req, res);
+  }).listen(0);
+  await new Promise((resolve) => server.once("listening", resolve));
+  const until = async (done: () => boolean) => {
+    for (let i = 0; i < 100 && !done(); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(done());
+  };
+  try {
+    const address = `http://localhost:${(server.address() as AddressInfo).port}/api/worlds/${world.id}`;
+    const headers = { Cookie: user.cookie };
+    const abort = new AbortController();
+    const dropped = [1, 2].map(() =>
+      fetch(address, { headers, signal: abort.signal }).catch(() => {})
+    );
+    await until(() => checking === 2);
+    abort.abort();
+    await Promise.all(dropped);
+    await until(() => closed === 2);
+    held = null;
+    goOn();
+    await new Promise((r) => setTimeout(r, 100)); // let the dropped requests carry on
+    assert.equal((await fetch(address, { headers })).status, 200);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
 });
 
 test("a full site refuses new worlds but still saves ones that don't grow", async () => {

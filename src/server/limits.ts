@@ -53,6 +53,10 @@ export function transferLimit(perUser: number, total: number, maxMs: number): Re
   let all = 0;
 
   return (req, res, next) => {
+    // Dropped during the sign-in check: "close" has already fired, so a place taken now
+    // would never be given back
+    if (res.closed || req.socket.destroyed) return;
+
     const user: string = res.locals.user.id;
     const mine = running.get(user) ?? 0;
     if (mine >= perUser) {
